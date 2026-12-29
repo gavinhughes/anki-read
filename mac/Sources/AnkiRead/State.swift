@@ -9,7 +9,7 @@ struct AppState: Decodable, Equatable {
         struct AI: Decodable, Equatable { var way: String, model: String, effort: String }
     }
     struct Way: Decodable, Equatable, Identifiable {
-        var id: String, name: String, program: String?, signIn: String?, installed: Bool, ready: Bool, used: Used?, models: [Model]
+        var id: String, name: String, program: String?, signIn: String?, guide: String?, account: String?, installed: Bool, ready: Bool, used: Used?, models: [Model]
         struct Used: Decodable, Equatable { var hours: Double?, week: Double? }
         struct Model: Decodable, Equatable, Identifiable { var id: String, name: String }
     }

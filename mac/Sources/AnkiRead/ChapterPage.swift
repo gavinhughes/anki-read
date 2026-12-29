@@ -115,6 +115,9 @@ private struct CreateControl: View {
             }.fixedSize()
             if first { button(n).buttonStyle(.borderedProminent).controlSize(.large) } else { button(n) }
         }
+        if model.state?.ready == true, model.state?.settings.ai.way == "chatgpt" {
+            HStack(spacing: 4) { Text("Using ChatGPT plan."); Link("Manage usage", destination: chatGPTUsage) }.font(.caption).foregroundStyle(.secondary)
+        }
     }
     private func button(_ n: Int) -> some View {
         Button(first ? "Create" : "Write More") { model.does("create", book.id, chapter.key, n) }.disabled(model.state?.ready != true)

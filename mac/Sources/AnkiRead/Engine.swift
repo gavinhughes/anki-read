@@ -8,6 +8,7 @@ struct EngineError: LocalizedError {
 /// Runs the engine that ships inside the app and talks to it in lines of JSON (see main.mjs).
 final class Engine: @unchecked Sendable {
     var onState: (@Sendable (Data) -> Void)?
+    var onOpen: (@Sendable (URL) -> Void)?
     var onStop: (@Sendable () -> Void)?
 
     private let process = Process(), input = Pipe(), output = Pipe(), lock = NSLock()
@@ -53,6 +54,7 @@ final class Engine: @unchecked Sendable {
         for line in lines {
             guard let o = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { continue }
             if let s = o["state"], let d = try? JSONSerialization.data(withJSONObject: s) { onState?(d) }
+            if let u = (o["open"] as? String).flatMap(URL.init(string:)) { onOpen?(u) }
             guard let id = o["id"] as? Int, let c = lock.withLock({ waiting.removeValue(forKey: id) }) else { continue }
             if let e = o["error"] as? String { c.resume(throwing: EngineError(e)) }
             else { c.resume(returning: (try? JSONSerialization.data(withJSONObject: o["result"] ?? NSNull(), options: .fragmentsAllowed)) ?? Data()) }

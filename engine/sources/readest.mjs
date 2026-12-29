@@ -6,8 +6,9 @@
 //   bytes(id)                the book's EPUB file
 //   highlights(id)           [{ id, color, text, note, cfi }]
 //   colors()                 [{ id, name, hex }], the colors highlights can have
-//   mark(id, marks, color)   colors passages: each is { recolor: highlight id } or { cfi, text }. Leave it out if the app can't be written to
-//   busy()                   true while mark() has to wait
+//   mark(id, marks, color)   colors passages: each is { recolor: highlight id } or { cfi, text }. Resolves to false if it couldn't just now
+//   settle(id)               whether what mark() did will last: 'kept', 'waiting' if it's too early to say, or '' if it has to be done again
+//                            Leave these two out if the app can't be written to
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -27,7 +28,8 @@ export class Readest {
   constructor({ home = HOME, backups, running } = {}) {
     this.home = home
     this.backups = backups
-    this.busy = running || (() => new Promise(done => execFile('/usr/bin/pgrep', ['-x', 'readest'], e => done(!e))))
+    this.wrote = new Map()        // for each book: what was colored, and when the file was written
+    this.running = running || (() => new Promise(done => execFile('/usr/bin/pgrep', ['-x', 'readest'], e => done(!e))))
   }
   async settings() { return json(path.join(this.home, 'settings.json')).catch(() => ({})) }
   async folder() { return (await this.settings()).localBooksDir || path.join(this.home, 'Readest/Books') }
@@ -69,28 +71,45 @@ export class Readest {
   }
 
   /**
-   * Readest keeps an open book's highlights in memory and writes them over the file, so this only works while Readest is closed.
-   * The next time the book is opened, Readest shows the change and syncs it like one made there.
-   * Resolves to true once it's done, or false if it has to wait.
+   * Readest reads this file each time the book is opened, then shows the change and syncs it like one made there. But while a book is
+   * open it keeps the highlights in memory, and writes them over the file at the next page turn or when the book is closed. There's no
+   * telling from outside whether a book is open, so settle() looks at what became of the change.
    */
   async mark(id, marks, color) {
-    if (await this.busy()) return false
     const file = await this.config(id), before = await fs.readFile(file, 'utf8').catch(() => null)
     if (before === null) return false      // Readest makes this file, not us
-    const config = JSON.parse(before), notes = config.booknotes ||= [], now = Date.now()
+    let config; try { config = JSON.parse(before) } catch { return false }      // Readest is writing it right now
+    const notes = config.booknotes ||= [], now = Date.now(), done = new Map()
     for (const m of marks) {
-      const old = notes.find(n => m.recolor ? n.id === m.recolor : n.type === 'annotation' && n.cfi === m.cfi && !n.deletedAt)
-      if (old) { if (old.color !== color && !old.deletedAt) { old.color = color; old.updatedAt = Math.max(now, (old.updatedAt || 0) + 1) } }
-      else if (m.cfi) notes.push({ id: Math.random().toString(36).slice(2, 9), type: 'annotation', cfi: m.cfi, style: 'highlight', color, text: m.text, note: '', createdAt: now, updatedAt: now })
+      let n = notes.find(n => m.recolor ? n.id === m.recolor : n.type === 'annotation' && n.cfi === m.cfi && !n.deletedAt)
+      if (n) { if (n.color !== color && !n.deletedAt) { n.color = color; n.updatedAt = Math.max(now, (n.updatedAt || 0) + 1) } }
+      else if (m.cfi) notes.push(n = { id: Math.random().toString(36).slice(2, 9), type: 'annotation', cfi: m.cfi, style: 'highlight', color, text: m.text, note: '', createdAt: now, updatedAt: now })
+      if (n) done.set(n.id, n.updatedAt || 0)
     }
     const after = JSON.stringify(config)
-    if (after === before) return true
-    await this.backUp(id, before)
-    const part = `${file}.anki-read`
-    await fs.writeFile(part, after)
-    if (await this.busy() || await fs.readFile(file, 'utf8') !== before) { await fs.rm(part, { force: true }); return false }
-    await fs.rename(part, file)
+    if (after !== before) {
+      if (!this.wrote.has(id)) await this.backUp(id, before)      // not again each time an open book writes over it
+      const part = `${file}.anki-read`
+      await fs.writeFile(part, after)
+      if (await fs.readFile(file, 'utf8') !== before) { await fs.rm(part, { force: true }); return false }
+      await fs.rename(part, file)
+    }
+    this.wrote.set(id, { done, at: (await fs.stat(file)).mtimeMs })
     return true
+  }
+  async settle(id) {
+    const last = this.wrote.get(id)
+    if (!last) return ''
+    const file = await this.config(id)
+    if ((await fs.stat(file)).mtimeMs === last.at) { if (await this.running()) return 'waiting' }
+    else {
+      // Readest has written it since. If the change is still in there, the book was opened with it. Deleting or recoloring one counts too.
+      let notes; try { notes = (await json(file)).booknotes || [] } catch { return 'waiting' }
+      const now = new Map(notes.map(n => [n.id, n.updatedAt || 0]))
+      if (![...last.done].every(([n, at]) => now.get(n) >= at)) return ''
+    }
+    this.wrote.delete(id)
+    return 'kept'
   }
   async backUp(id, text) {
     if (!this.backups) return

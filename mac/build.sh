@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds "Anki Read.app", with the engine and its own copy of Node inside: mac/build.sh
 # Signed with the free Apple Development certificate from Xcode if there is one, so macOS knows an update is the same app.
-# Giving the app to other people needs a Developer ID and notarization.
+# mac/dmg.sh makes the download for other people.
 set -eu
 cd "$(dirname "$0")"
 V=26.15.1
@@ -18,9 +18,9 @@ swift build -c release --product AnkiRead
 
 APP="build/Anki Read.app"; C="$APP/Contents"; E="$C/Resources/engine"
 rm -rf "$APP"; mkdir -p "$C/MacOS" "$C/Helpers" "$E"
-cp "$(swift build -c release --show-bin-path)/AnkiRead" "$C/MacOS/AnkiRead"
+cp "$(swift build -c release --show-bin-path)/AnkiRead" "$C/MacOS/AnkiRead"; strip -S -x "$C/MacOS/AnkiRead"      # without the names of folders on this Mac
 tar -xzf "build/cache/$N.tar.gz" -C build/cache "$N/bin/node" "$N/LICENSE"
-cp "build/cache/$N/bin/node" "$C/Helpers/node"; cp "build/cache/$N/LICENSE" "$C/Resources/Node license.txt"
+cp "build/cache/$N/bin/node" "$C/Helpers/node"; cp "build/cache/$N/LICENSE" "$C/Resources/Node license.txt"; cp ../LICENSE "$C/Resources/"
 cp ../main.mjs ../package.json ../package-lock.json "$E/"; cp -R ../engine "$E/"
 # --install-links copies own-ai in, instead of linking to its folder on this Mac.
 cp -R ../node_modules "$E/"; [ ! -L "$E/node_modules/own-ai" ] || { echo "Run: npm install --install-links"; exit 1; }
@@ -50,7 +50,7 @@ cat > build/node.entitlements <<P
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict><key>com.apple.security.cs.allow-jit</key><true/><key>com.apple.security.cs.allow-unsigned-executable-memory</key><true/></dict></plist>
 P
-SIGN=$(security find-identity -v -p codesigning | awk '/"Apple Development: /{print $2; exit}')
+SIGN=${SIGN:-$(security find-identity -v -p codesigning | awk '/"Apple Development: /{print $2; exit}')}
 codesign --force --timestamp=none --options runtime --entitlements build/node.entitlements -s "${SIGN:--}" "$C/Helpers/node"
 codesign --force --timestamp=none --options runtime -s "${SIGN:--}" "$APP"
 codesign --verify --deep --strict "$APP"

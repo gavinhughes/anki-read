@@ -23,9 +23,10 @@ const size = r => r[1] - r[0]
 const tidyRules = l => [...new Set(l.map(r => String(r).replace(/\s+/g, ' ').trim()).filter(Boolean))]
 
 export class Engine extends EventEmitter {
-  constructor({ store, sources, anki, ai }) {
+  /** openPage: shows a web address in the person's browser. */
+  constructor({ store, sources, anki, ai, openPage }) {
     super()
-    Object.assign(this, { store, anki, ai })
+    Object.assign(this, { store, anki, ai, openPage })
     this.sources = new Map(sources.map(s => [s.id, s]))
     this.settings = { ...DEFAULTS, ...store.read('settings', {}) }
     this.known = store.read('anki', { types: [], decks: [] })      // what Anki said last time, for when it's closed
@@ -33,6 +34,7 @@ export class Engine extends EventEmitter {
     this.colors = {}; this.profile = ''
     this.open = new Map()        // books being read, latest last
     this.jobs = new Map(); this.problems = new Map(); this.seen = new Map()
+    this.sent = new Map()        // for each book, the notes whose passages were colored but may still be written over
   }
   changed() { this.emit('change') }
   save(book) { this.store.save(book); this.changed() }
@@ -112,6 +114,14 @@ export class Engine extends EventEmitter {
     this.store.write('settings', s)
     this.changed()
   }
+  /** Resolves to { first } once they're signed in, or to null if they started again meanwhile. */
+  async signIn(way, other = false) {
+    const first = !this.ai.ways().find(w => w.id === way)?.account
+    try { await this.ai.signIn(way, { open: this.openPage, other }) } catch (e) { if (e.kind === 'stopped') return null; throw e }
+    this.saveSettings({ ai: { way } })
+    return { first }
+  }
+  async signOut(way) { try { await this.ai.signOut(way) } finally { this.changed() } }
   saveRules(id, rules) { const b = this.book(id); b.rules = tidyRules(rules); this.save(b) }
   count(n) { return Math.min(MAX_NOTES, Math.max(1, Math.round(+n) || 1)) }
 
@@ -272,19 +282,28 @@ export class Engine extends EventEmitter {
 
   unmarked(book) { return this.settings.mark && this.source(book).mark ? book.chapters.flatMap(c => c.notes.filter(n => n.anki && !n.marked && !n.gone)) : [] }
 
-  /** Colors the passages of every imported note that isn't colored yet, as soon as the reading app allows it. */
+  /** Colors the passages of every imported note that isn't colored yet, and does it again for any the reading app wrote over. */
   async markAll() {
     if (this.marking) return
     this.marking = true
     for (const book of this.books.values()) {
       const notes = this.unmarked(book), source = this.source(book)
       try {
-        if (!notes.length || await source.busy()) continue
-        const { epub, found } = await this.highlights(book)
-        const marks = book.chapters.flatMap(c => this.marks(epub.chapter(c.key), found.get(c.key) || [], c.notes.filter(n => notes.includes(n))))
-        if (!await source.mark(book.ref, marks, this.settings.markColor)) continue
-        for (const n of notes) n.marked = true
+        if (!notes.length) continue
+        const sent = notes.every(n => this.sent.get(book.id)?.has(n.id))
+        let state = await source.settle(book.ref)
+        if (sent && state === 'waiting') continue
+        if (!sent || !state) {
+          const { epub, found } = await this.highlights(book)
+          const marks = book.chapters.flatMap(c => this.marks(epub.chapter(c.key), found.get(c.key) || [], c.notes.filter(n => notes.includes(n))))
+          if (!await source.mark(book.ref, marks, this.settings.markColor)) continue
+          this.sent.set(book.id, new Set(notes.map(n => n.id)))
+          state = await source.settle(book.ref)
+        }
         await this.highlights(book)
+        if (state !== 'kept') { this.changed(); continue }
+        for (const n of notes) n.marked = true
+        this.sent.delete(book.id)
         this.save(book)
       } catch (e) { console.error('Coloring', book.title, e.message) }
     }

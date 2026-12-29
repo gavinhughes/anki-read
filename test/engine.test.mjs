@@ -68,16 +68,26 @@ test('feedback changes the drafts and is remembered for this book, every book, o
   ai.answers.push(Object.assign(new Error('Your plan has reached its limit.'), { kind: 'plan' })); await e.feedback(id, tides, 'y', 'all'); assert.match(view().problem, /limit/); assert.equal(view().notes.length, 1)
   const again = make(); assert.deepEqual([again.view().books[0].rules, again.view().settings.rules, again.view().books[0].chapters[1].notes.length], [['No cloze notes.'], ['Keep it short.'], 1], 'kept after a restart')
 })
-test('what’s in Anki is colored in Readest, once Readest is closed', async t => {
+test('what’s in Anki is colored in Readest', async t => {
   const { e, r, ai, id, tides, state, home } = await setup(t, { mark: true })
   ai.answers.push({ notes: [MOON, STAND, note('Basic', { Front: 'Bulges?', Back: 'Two' }, 'pulls the sea into two bulges, so most coasts')] }); await e.create(id, tides, 3)
-  state.running = true; const before = fs.readFileSync(r.file, 'utf8'); await e.import(id, tides); assert.equal(fs.readFileSync(r.file, 'utf8'), before); assert.equal(e.view().books[0].waiting, 3)
-  state.running = false; await e.markAll(); const c = r.read(); assert.equal(e.view().books[0].waiting, 0)
+  const before = fs.readFileSync(r.file, 'utf8'); await e.import(id, tides); const c = r.read(); assert.equal(e.view().books[0].waiting, 0)
   assert.deepEqual(c.booknotes.map(n => [n.id === 'y1' || n.id === 'b1' ? n.id : 'new', n.color, n.text]), [['y1', 'yellow', 'two high tides a day'], ['b1', 'violet', 'stand'], ['new', 'violet', 'The moon pulls the sea into two bulges, so most coasts']], 'one passage, though two notes overlap in it')
   assert.ok(c.booknotes[1].updatedAt > c.lastSyncedAtNotes, 'so Readest will sync it'); assert.equal(c.booknotes[0].updatedAt, 1); assert.deepEqual(c.viewSettings, { zoom: 2 })
   assert.equal(fs.readFileSync(path.join(home, 'backups/abc', fs.readdirSync(path.join(home, 'backups/abc'))[0]), 'utf8'), before)
   ai.answers.push({ notes: [] }); await e.create(id, tides, 1); assert.match(ai.asked.at(-1).messages[1].content, /\(already in Anki[^)]*\) stand/)
   const after = fs.readFileSync(r.file, 'utf8'); await e.markAll(); assert.equal(fs.readFileSync(r.file, 'utf8'), after)
+})
+test('colors last even if the book is open in Readest, and one the reader deletes stays deleted', async t => {
+  const { e, r, ai, id, tides, state, home } = await setup(t, { mark: true }), colors = () => r.read().booknotes.filter(n => !n.deletedAt).map(n => n.color), waiting = () => e.view().books[0].waiting
+  const write = (c, s) => { fs.writeFileSync(r.file, JSON.stringify(c)); fs.utimesSync(r.file, s, s) }
+  ai.answers.push({ notes: [MOON, STAND] }); await e.create(id, tides, 2); state.running = true
+  const open = r.read(); await e.import(id, tides); assert.deepEqual(colors(), ['yellow', 'violet', 'violet']); assert.equal(waiting(), 2)
+  await e.markAll(); assert.equal(waiting(), 2, 'nobody has opened it yet')
+  write(open, 1000); await e.markAll(); assert.deepEqual(colors(), ['yellow', 'violet', 'violet'], 'an open book wrote over it'); assert.equal(waiting(), 2)
+  assert.equal(fs.readdirSync(path.join(home, 'backups/abc')).length, 1)
+  const reopened = r.read(); Object.assign(reopened.booknotes[2], { deletedAt: Date.now(), updatedAt: Date.now() + 1 }); write(reopened, 2000)
+  await e.markAll(); assert.equal(waiting(), 0); await e.markAll(); assert.deepEqual(colors(), ['yellow', 'violet'])
 })
 test('notes edited or deleted in Anki show that way, and another profile’s are left alone', async t => {
   const { e, a, ai, id, tides, view } = await setup(t); ai.answers.push({ notes: [MOON, STAND] }); await e.create(id, tides, 2); await e.import(id, tides)

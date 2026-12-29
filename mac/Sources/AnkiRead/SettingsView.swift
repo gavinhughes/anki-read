@@ -33,8 +33,14 @@ private struct AITab: View {
                     Picker("Model", selection: Binding(get: { state.settings.ai.model }, set: { model.save(["ai": ["model": $0]]) })) { ForEach(way.models) { Text($0.name).tag($0.id) } }
                     Picker("Thinking", selection: Binding(get: { state.settings.ai.effort }, set: { model.save(["ai": ["effort": $0]]) })) { Text("Low").tag("low"); Text("Medium").tag("medium"); Text("High").tag("high") }
                 }
-            } footer: { Text(note) }
-            Section("OpenRouter key") {
+            } footer: {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(note)
+                    if let way, !way.ready, let g = way.guide.flatMap(URL.init(string:)) { Link("How to set it up", destination: g) }
+                }
+            }
+            if let gpt = state.ways.first(where: { $0.id == "chatgpt" }), way == nil || way?.id == "chatgpt" { ChatGPT(way: gpt) }
+            if way == nil || way?.id == "openrouter" { Section("OpenRouter key") {
                 SecureField("Key", text: $key, prompt: Text(state.ways.last?.ready == true ? "Saved in this Mac’s Keychain" : "Paste your key")).onSubmit(saveKey)
                 HStack {
                     if !problem.isEmpty { Text(problem).foregroundStyle(.red) }
@@ -42,15 +48,16 @@ private struct AITab: View {
                     if state.ways.last?.ready == true { Button("Remove") { Task { try? await model.setKey("") } } }
                     Button(checking ? "Checking…" : "Save", action: saveKey).disabled(key.isEmpty || checking)
                 }
-            }
+            } }
             Section("What the AI is sent") {
                 Text("The chapter, your highlights in it, your rules, and some of your own Anki notes as examples of your style. You can choose which notes under Cards.").foregroundStyle(.secondary)
             }
         }.formStyle(.grouped)
     }
     private var note: String {
-        guard let way else { return "Your Claude or Google plan costs nothing extra. OpenRouter reaches every AI, and you pay for each use." }
+        guard let way else { return "A ChatGPT, Claude or Google plan you already pay for costs nothing extra. OpenRouter reaches every AI, and you pay for each use." }
         if way.id == "openrouter" { return way.ready ? "You pay OpenRouter for each use." : "Add your key below." }
+        if way.id == "chatgpt" { return way.ready ? "" : "Sign in below. There’s nothing to install." }
         let program = way.program ?? ""
         if !way.installed { return "\(program) isn’t installed on this Mac." }
         if !way.ready { return "\(program) isn’t signed in. \(way.signIn ?? "")" }
@@ -61,6 +68,27 @@ private struct AITab: View {
         guard !key.isEmpty, !checking else { return }
         problem = ""; checking = true
         Task { do { try await model.setKey(key.trimmingCharacters(in: .whitespacesAndNewlines)); key = "" } catch { problem = error.localizedDescription }; checking = false }
+    }
+}
+
+let chatGPTUsage = URL(string: "https://chatgpt.com/settings/usage")!
+
+private struct ChatGPT: View {
+    var way: AppState.Way
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        Section {
+            if way.ready {
+                LabeledContent("Signed in", value: way.account ?? "")
+                HStack { Link("Manage usage", destination: chatGPTUsage); Spacer(); Button("Sign Out") { model.does("signOut", "chatgpt") } }
+            } else {
+                HStack {
+                    Button { Task { await model.signIn() } } label: { Text("Continue with ChatGPT").fontWeight(.medium).foregroundStyle(.white).padding(.horizontal, 14).padding(.vertical, 8).background(.black, in: Capsule()) }.buttonStyle(.plain)
+                    if way.account?.isEmpty == false { Button("Use Another Account") { Task { await model.signIn(other: true) } } }
+                    if model.signingIn { Spacer(); ProgressView().controlSize(.small); Text("Finish in your browser").foregroundStyle(.secondary) }
+                }
+            }
+        } header: { Text("Use your ChatGPT plan") } footer: { Text("Notes are written with the usage included in your ChatGPT plan. In ChatGPT’s settings you can limit how much this app uses, and whether it may use credits after that.") }
     }
 }
 
@@ -115,7 +143,7 @@ private struct HighlightsTab: View {
             Section {
                 Toggle("Color passages once they’re in Anki", isOn: Binding(get: { state.settings.mark }, set: { model.save(["mark": $0]) }))
                 if state.settings.mark { Picker("Color", selection: Binding(get: { state.settings.markColor }, set: { model.save(["markColor": $0]) })) { ForEach(colors) { Text($0.name).tag($0.id) } } }
-            } footer: { Text("Shows in your book what you’ve committed to memory. A highlight that became a note changes color, and other passages get a new highlight. Your reading app has to be closed for this, so it waits until then.") }
+            } footer: { Text("Shows in your book what you’ve committed to memory. A highlight that became a note changes color, and other passages get a new highlight. It shows the next time you open the book.") }
         }.formStyle(.grouped)
     }
 }

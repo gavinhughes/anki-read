@@ -10,6 +10,7 @@ final class AppModel {
     private(set) var stopped: String?
     var notice: String?
     var adding = false
+    private(set) var signingIn = false
     var bookID: String? { didSet { if bookID != oldValue { chapterKey = nil; lookAgain() } } }
     var chapterKey: String?
     /// What's typed about the drafts of each chapter, kept while you look at another.
@@ -28,6 +29,7 @@ final class AppModel {
         let e = Engine(node: env["ANKI_READ_NODE"].map { URL(filePath: $0) } ?? inside.appending(path: "Helpers/node"),
                        script: env["ANKI_READ_SCRIPT"].map { URL(filePath: $0) } ?? inside.appending(path: "Resources/engine/main.mjs"))
         e.onState = { d in Task { @MainActor in AppModel.shared.heard(d) } }
+        e.onOpen = { u in Task { @MainActor in NSWorkspace.shared.open(u) } }
         e.onStop = { Task { @MainActor in AppModel.shared.engineStopped() } }
         engine = e
         do { try e.start(key: env["ANKI_READ_NODE"] == nil ? Keychain.read() : "") } catch { engine = nil; stopped = error.localizedDescription; return }
@@ -58,6 +60,14 @@ final class AppModel {
     func add(_ o: Offer) async -> Bool {
         guard let d = await call("addBook", o.source, o.id), let r = try? JSONDecoder().decode([String: String].self, from: d) else { return false }
         bookID = r["id"]; return true
+    }
+    /// Signs in to ChatGPT in the browser, and comes back here.
+    func signIn(other: Bool = false) async {
+        signingIn = true; defer { signingIn = false }
+        struct Result: Decodable { var first: Bool }
+        let d = await call("signIn", "chatgpt", other)
+        NSApp.activate(ignoringOtherApps: true)
+        if let r = d.flatMap({ try? JSONDecoder().decode(Result.self, from: $0) }), r.first { notice = "You’re using your ChatGPT plan. Notes you make here count toward its usage, which you can manage in ChatGPT’s settings." }
     }
     /// Checks the key with OpenRouter, and keeps it only if it works.
     func setKey(_ key: String) async throws {

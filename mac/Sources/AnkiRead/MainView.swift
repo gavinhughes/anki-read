@@ -102,7 +102,7 @@ private struct ChapterList: View {
             } } }
         .safeAreaInset(edge: .bottom) {
             if book.waiting > 0 {
-                Label("\(book.waiting == 1 ? "1 passage" : "\(book.waiting) passages") will be colored in \(book.app) once it’s closed.", systemImage: "paintbrush")
+                Label("\(book.waiting == 1 ? "1 passage" : "\(book.waiting) passages") will show in color the next time you open this book in \(book.app). If it’s open now, close the book first.", systemImage: "paintbrush")
                     .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(12).background(.bar)
             }
         }
