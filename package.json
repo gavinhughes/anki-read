@@ -1,0 +1,10 @@
+{
+  "name": "anki-read",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node --test" },
+  "engines": { "node": ">=26" },
+  "dependencies": { "fflate": "^0.8.4", "jsdom": "^31.3.0", "own-ai": "file:../own-ai" },
+  "license": "MIT"
+}
