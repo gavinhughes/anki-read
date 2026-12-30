@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Anki Read</title>
+<meta name="claude:search" content="Marketing site for Anki Read, a free, open source Mac app that turns book chapters into Anki flashcards. Shows an open book with highlighted passages rising into cards, a working copy of the app with real book covers to try, a slider that fades a page as time passes, a shelf of classic books, and download and setup steps.">
+<meta name="description" content="Finish a chapter then let Anki Read draft flashcards in your own style and format. Send them directly to Anki. Free and open source, for Mac.">
+<meta name="theme-color" content="#c9b8ff">
+<meta property="og:title" content="Anki Read: remember the books you read">
+<meta property="og:description" content="A free, open source Mac app that turns the chapters you read into Anki notes.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://gavinhughes.github.io/anki-read/">
+<meta property="og:image" content="https://gavinhughes.github.io/anki-read/share.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/literata.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+
+<div class="hero">
+  <header>
+    <a class="brand" href="#top" id="top"><img src="icon.svg" width="34" height="34" alt="">Anki Read</a>
+    <nav>
+      <a href="#try">Try it</a>
+      <a href="#need">What you need</a>
+      <a href="https://github.com/gavinhughes/anki-read">GitHub</a>
+    </nav>
+  </header>
+
+  <div class="pitch">
+    <h1>Remember the books you read.</h1>
+    <p>Finish a chapter then let Anki Read draft flashcards in your own style and format. Send them directly to Anki.</p>
+    <div class="go">
+      <a class="button" href="https://github.com/gavinhughes/anki-read/releases/latest/download/Anki-Read.dmg">Download for Mac</a>
+      <a class="button quiet" href="https://github.com/gavinhughes/anki-read">See the code</a>
+    </div>
+    <small>Free and open source. For Macs with Apple silicon.</small>
+  </div>
+
+  <div class="scene" id="scene">
+    <div class="table">
+      <div class="book">
+        <div class="leaf left">
+          <figure><img src="finches.webp" width="1100" height="743" alt="Engraving of the heads of four Galápagos finches, from a huge thick beak to a fine pointed one."><figcaption><span>1. Geospiza magnirostris.</span> <span>2. Geospiza fortis.</span> <span>3. Geospiza parvula.</span> <span>4. Certhidea olivasea.</span></figcaption></figure>
+        </div>
+        <div class="leaf right">
+          <p>fourth sub-group, Camarhynchus, is slightly parrot-shaped. <mark id="m1">Seeing this gradation and diversity of structure in one small, intimately related group of birds,</mark> one might really fancy that from an original paucity of birds in this archipelago, <mark id="m2">one species had been taken and modified for different ends.</mark> In a like manner it might be fancied that a bird originally a buzzard, had been induced here to undertake the office of the carrion-feeding Polybori of the American continent.</p>
+          <img class="small" src="finches.webp" width="1100" height="743" alt="">
+        </div>
+      </div>
+    </div>
+    <svg class="threads" aria-hidden="true"></svg>
+    <div class="cards">
+      <button class="card cover" aria-expanded="true"><img src="covers/beagle.webp" width="100" height="150" alt="A cover showing a tall ship under full sail"><b>Which book is this, and who wrote it?</b><span><i>The Voyage of the Beagle</i>, by Charles Darwin</span></button>
+      <button class="card" data-from="m2" data-edge aria-expanded="false"><b>What did Darwin fancy had happened to one finch species that reached the Galápagos?</b><span>It was modified for different ends</span></button>
+      <button class="card" data-from="m1" aria-expanded="true"><b>What varies step by step among the finches of the Galápagos?</b><span>The size of their beaks</span></button>
+    </div>
+  </div>
+</div>
+
+<main>
+<section class="try" id="try">
+  <div class="say">
+    <h2>Try the whole app right here.</h2>
+    <p>Every control works. Create notes, check them against the book, rewrite one as another card type, tell the AI what’s wrong with it, then add the good ones to Anki.</p>
+  </div>
+  <div class="mac" id="app"></div>
+  <p class="source">A simulation. The books and passages are real, with a few chapters each, and the sample notes were written by hand. There’s no AI behind it, so it follows only simple requests, like “nothing in Latin”, “shorter answers” or “make it a cloze”. <button id="again">Start over</button></p>
+  <p class="hide" id="said" role="status"></p>
+</section>
+
+<section class="shelf">
+  <div class="say">
+    <h2>For every book you mean to remember.</h2>
+    <p>Novels get a few notes on the gist of each chapter. Nonfiction gets facts, ideas and causes. Any EPUB you read in Readest works, as long as it isn’t copy-protected.</p>
+  </div>
+  <ul tabindex="0" aria-label="Some classic books"><li><img src="covers/odyssey.webp" width="400" height="600" loading="lazy" alt="The Odyssey, by Homer"></li><li><img src="covers/pride.webp" width="400" height="600" loading="lazy" alt="Pride and Prejudice, by Jane Austen"></li><li><img src="covers/origin.webp" width="400" height="600" loading="lazy" alt="The Origin of Species, by Charles Darwin"></li><li><img src="covers/frankenstein.webp" width="400" height="600" loading="lazy" alt="Frankenstein, by Mary Shelley"></li><li><img src="covers/walden.webp" width="400" height="600" loading="lazy" alt="Walden, by Henry David Thoreau"></li><li><img src="covers/gatsby.webp" width="400" height="600" loading="lazy" alt="The Great Gatsby, by F. Scott Fitzgerald"></li><li><img src="covers/meditations.webp" width="400" height="600" loading="lazy" alt="Meditations, by Marcus Aurelius"></li><li><img src="covers/jane-eyre.webp" width="400" height="600" loading="lazy" alt="Jane Eyre, by Charlotte Brontë"></li><li><img src="covers/alice.webp" width="400" height="600" loading="lazy" alt="Alice’s Adventures in Wonderland, by Lewis Carroll"></li><li><img src="covers/douglass.webp" width="400" height="600" loading="lazy" alt="Narrative of the Life of Frederick Douglass"></li><li><img src="covers/beagle.webp" width="400" height="600" loading="lazy" alt="The Voyage of the Beagle, by Charles Darwin"></li><li><img src="covers/art-of-war.webp" width="400" height="600" loading="lazy" alt="The Art of War, by Sun Tzu"></li><li><img src="covers/dracula.webp" width="400" height="600" loading="lazy" alt="Dracula, by Bram Stoker"></li><li><img src="covers/treasure-island.webp" width="400" height="600" loading="lazy" alt="Treasure Island, by Robert Louis Stevenson"></li><li><img src="covers/time-machine.webp" width="400" height="600" loading="lazy" alt="The Time Machine, by H. G. Wells"></li><li><img src="covers/moby.webp" width="400" height="600" loading="lazy" alt="Moby Dick, by Herman Melville"></li></ul>
+</section>
+
+<section class="fade">
+  <div class="say">
+    <h2>How much of a chapter is left after six months?</h2>
+    <p>Drag forward in time. The passages you made into notes stay, because Anki brings them back just before you’d lose them.</p>
+  </div>
+  <div class="leafing"><img src="covers/frankenstein.webp" width="400" height="600" loading="lazy" alt="Cover of Frankenstein, by Mary Shelley"><blockquote id="fading">It was on a dreary night of November that I beheld the accomplishment of my toils. With an anxiety that almost amounted to agony, I collected the instruments of life around me, that I might infuse a spark of being into the lifeless thing that lay at my feet. It was already one in the morning; the rain pattered dismally against the panes, and my candle was nearly burnt out, when, by the glimmer of the half-extinguished light, <mark>I saw the dull yellow eye of the creature open;</mark> it breathed hard, and a convulsive motion agitated its limbs. […] <mark>I had worked hard for nearly two years,</mark> for the sole purpose of infusing life into an inanimate body. For this I had deprived myself of rest and health. I had desired it with an ardour that far exceeded moderation; but <mark>now that I had finished, the beauty of the dream vanished,</mark> and breathless horror and disgust filled my heart.</blockquote></div>
+  <div class="time">
+    <label for="when">Time since you read it: <output id="ago" for="when">3 months</output></label>
+    <input type="range" id="when" min="0" max="26" value="13">
+    <div class="ends" aria-hidden="true"><span>Today</span><span>Six months</span></div>
+  </div>
+  <p class="source">Mary Shelley, <cite>Frankenstein</cite>. The fading is an illustration, not a measurement.</p>
+</section>
+
+<section class="more">
+  <h2>It works the way you study.</h2>
+  <div class="list">
+    <div><h3>Your card types</h3><p>It uses the note types you already have in Anki, and learns your style from notes you’ve written.</p></div>
+    <div><h3>Backed by the book</h3><p>Every note is checked against the chapter. If its supporting quote isn’t there word for word, the note says so.</p></div>
+    <div><h3>Say it once</h3><p>“Nothing in Latin.” “Keep answers short.” It remembers, for this book or for every book.</p></div>
+    <div><h3>As many as it deserves</h3><p>Each chapter suggests a number of notes, from its length and how much information is packed into it. You can always change it.</p></div>
+    <div><h3>Good cards by default</h3><p>One idea a note, short answers, no lists. The prompts follow well-known advice for writing cards, and you can read and change them.</p></div>
+    <div><h3>A deck for each chapter</h3><p>Notes are filed by book and chapter, so you can study what you just read. Name the decks however you like.</p></div>
+  </div>
+</section>
+
+<section class="colors">
+  <div class="say">
+    <h2>Your highlights already say what matters.</h2>
+    <p>Tell the app once what each color means to you. Or turn highlights off, and the AI picks what matters most by itself.</p>
+  </div>
+  <div class="leafing"><img src="covers/moby.webp" width="400" height="600" loading="lazy" alt="Cover of Moby Dick, by Herman Melville">
+  <dl>
+    <div><dt>Always make a note</dt><dd><mark class="y">by far the most valuable in commerce; he being the only creature from which that valuable substance, spermaceti, is obtained</mark></dd></div>
+    <div><dt>Of interest</dt><dd><mark class="b">I am the architect, not the builder</mark></dd></div>
+    <div><dt>Already in Anki</dt><dd><mark class="v">a whale is a spouting fish with a horizontal tail</mark></dd></div>
+    <div><dt>Ignore</dt><dd><mark class="g">Charley profanely hinted they were humbug</mark></dd></div>
+  </dl></div>
+</section>
+
+<section class="fill">
+  <div class="say">
+    <h2>Watch your books turn purple.</h2>
+    <p>Purple means it’s in Anki. Once you add a note, its passage turns purple in your book, so you can flip back through and see how much you’ve kept. Pick another color or turn it off in Settings.</p>
+  </div>
+  <svg id="wall" role="img" aria-label="Rows of small book pages. The early ones are full of highlighted lines and the later ones are still blank."></svg>
+</section>
+
+<section class="need" id="need">
+  <div class="kit">
+    <h2>What you need</h2>
+    <ul>
+      <li><b>A Mac</b> with Apple silicon (M1 or later) and macOS 14 or later</li>
+      <li><b><a href="https://readest.com">Readest</a></b>, a free reading app, with your books in EPUB format. Copy-protected books can’t be read.</li>
+      <li><b><a href="https://apps.ankiweb.net">Anki</a></b> with the free <a href="https://ankiweb.net/shared/info/2055492159">AnkiConnect</a> add-on</li>
+      <li><b>An AI</b>, any one of the four here</li>
+    </ul>
+  </div>
+  <div class="ai">
+    <h2>Use the AI you already have</h2>
+    <dl>
+      <div><dt>ChatGPT plan</dt><dd>Sign in from the app. Nothing to install.</dd></div>
+      <div><dt>Claude plan</dt><dd>Through <a href="https://code.claude.com/docs/en/setup">Claude Code</a>, installed and signed in.</dd></div>
+      <div><dt>Google plan</dt><dd>Through <a href="https://antigravity.google/docs/cli-install">Antigravity</a>, installed and signed in.</dd></div>
+      <div><dt>OpenRouter</dt><dd>With a <a href="https://openrouter.ai">key</a>, paid for by use.</dd></div>
+    </dl>
+    <p>When a plan reaches its limit the app stops. It never moves on to another way that costs money.</p>
+  </div>
+  <div class="data">
+    <h2>What leaves your Mac</h2>
+    <p>Only what the AI you chose needs to write your notes: the book’s title and author, the chapter, your highlights and rules, and some of your Anki notes as examples of your style. You can limit those examples to one deck, or send none. Your drafts and settings stay on your Mac, and there’s no account to make with us.</p>
+  </div>
+</section>
+
+<section class="get" id="get">
+  <h2>Start with the chapter you just finished.</h2>
+  <div class="go">
+    <a class="button" href="https://github.com/gavinhughes/anki-read/releases/latest/download/Anki-Read.dmg">Download for Mac</a>
+    <a class="button quiet" href="https://github.com/gavinhughes/anki-read">See the code</a>
+  </div>
+  <div class="first">
+    <h3>The first time you open it</h3>
+    <p>This is an early version, and Apple hasn’t notarized it yet, so macOS will say it can’t check the app. You do this once for each version:</p>
+    <ol>
+      <li>Drag Anki Read to Applications, open it, and choose Done.</li>
+      <li>Open System Settings &gt; Privacy &amp; Security and scroll down.</li>
+      <li>Choose Open Anyway.</li>
+    </ol>
+  </div>
+</section>
+</main>
+
+<footer>
+  <p><a href="https://github.com/gavinhughes/anki-read">GitHub</a> <a href="https://github.com/gavinhughes/anki-read/releases">All versions</a> <a href="https://github.com/gavinhughes/anki-read/issues">Report a problem</a> <a href="https://github.com/gavinhughes/anki-read/blob/master/LICENSE">MIT license</a></p>
+  <p>Anki Read is an independent project, not affiliated with Anki, Readest, OpenAI, Anthropic, Google or OpenRouter. The books are in the public domain. Covers by <a href="https://standardebooks.org">Standard Ebooks</a>, who release them to the public domain too. The finches are from the 1845 edition of Darwin’s <cite>Voyage of the Beagle</cite>.</p>
+</footer>
+
+<script src="site.js"></script>
+<script src="books.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
