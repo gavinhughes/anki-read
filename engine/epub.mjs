@@ -24,6 +24,9 @@ const line = s => (s || '').replace(/\s+/g, ' ').trim()
 // The same letter for letter, except for the marks an AI may type differently.
 const plain = s => s.replace(/[‘’‚‛′]/g, "'").replace(/[“”„‟″]/g, '"').replace(/[‐‑‒–—―]/g, '-').toLowerCase()
 
+/** The key of the page with the copyright notice, for notes about the book itself. It isn't one of the chapters. */
+export const ABOUT = 'about'
+
 export class Epub {
   constructor(bytes) {
     this.files = unzipSync(bytes)
@@ -78,9 +81,14 @@ export class Epub {
 
   /** A chapter's words, with where each one came from. */
   chapter(key) {
+    if (key === ABOUT) return this.imprint ??= this.findImprint()
     const c = this.chapters.find(c => c.key === key)
     if (!c) throw new Error('That chapter isn’t in this book any more.')
     return c.words ??= new Words(this, c)
+  }
+  findImprint() {
+    const n = this.sections.findIndex((_, n) => { const t = this.doc(n).body?.textContent || ''; return t.length < 8000 && /©|\bcopyright\b|\ball rights reserved\b|\bfirst published\b/i.test(t) })
+    return n < 0 ? { text: '', count: 0, find: () => null, at: () => null } : new Words(this, { section: n, fragment: '', end: this.sections[n + 1] ? { section: n + 1, fragment: '' } : null })
   }
 }
 

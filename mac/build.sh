@@ -40,7 +40,7 @@ cat > "$C/Info.plist" <<P
 <plist version="1.0"><dict>
 <key>CFBundleIdentifier</key><string>io.github.gavinhughes.anki-read</string><key>CFBundleName</key><string>Anki Read</string>
 <key>CFBundleExecutable</key><string>AnkiRead</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleIconFile</key><string>AppIcon</string>
-<key>CFBundleShortVersionString</key><string>0.1.0</string><key>CFBundleVersion</key><string>1</string>
+<key>CFBundleShortVersionString</key><string>0.2.0</string><key>CFBundleVersion</key><string>2</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string><key>LSApplicationCategoryType</key><string>public.app-category.education</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>

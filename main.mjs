@@ -9,7 +9,7 @@ import { Engine } from './engine/engine.mjs'
 import { Readest } from './engine/sources/readest.mjs'
 import { HOME, Store } from './engine/store.mjs'
 
-const CALLS = new Set(['refresh', 'saveSettings', 'saveRules', 'signIn', 'signOut', 'library', 'addBook', 'removeBook', 'look', 'create', 'feedback', 'convert', 'edit', 'leaveOut', 'import'])
+const CALLS = new Set(['refresh', 'saveSettings', 'saveRules', 'signIn', 'signOut', 'library', 'addBook', 'removeBook', 'saveBook', 'look', 'create', 'createAbout', 'feedback', 'correct', 'convert', 'edit', 'leaveOut', 'deleteDraft', 'showInAnki', 'import'])
 const LOOK_EVERY = 2000
 console.log = console.error        // standard output is for the app
 

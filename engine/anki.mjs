@@ -57,6 +57,12 @@ export class Anki {
     return can.map(ok => ok ? ids[k++] ?? null : null)
   }
 
+  /** Keeps a picture in Anki, and gives what shows it in a field. */
+  async picture(name, bytes) {
+    const filename = `${name}.${bytes[0] === 0xFF ? 'jpg' : 'png'}`
+    return `<img src="${await this.call('storeMediaFile', { filename, data: bytes.toString('base64') })}">`
+  }
+
   /** What notes say now, by ID. One that has been deleted is missing. */
   async read(ids) {
     const notes = ids.length ? await this.call('notesInfo', { notes: ids }) : []
@@ -67,7 +73,7 @@ export class Anki {
 /** How many cards Anki will make from a note, or 0 if it won't take it. */
 export function cardCount(type, fields) {
   if (!type) return 0
-  const has = f => !!(fields[f] || '').replace(/<[^>]*>|&nbsp;|\s/g, '')
+  const has = f => !!(fields[f] || '').replace(/<(?!img)[^>]*>|&nbsp;|\s/g, '')
   if (type.cloze) return new Set(Object.values(fields).flatMap(v => [...v.matchAll(/\{\{c(\d+)::/g)].map(m => m[1]))).size
   return type.cards.filter(({ front }) => {
     let t = front, was

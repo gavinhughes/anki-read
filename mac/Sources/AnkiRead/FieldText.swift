@@ -2,9 +2,11 @@ import SwiftUI
 
 /// Anki's fields are HTML. This shows the simple formatting cards use, and marks the hidden parts of cloze notes.
 enum FieldText {
+    /// Whether the picture of the book's cover goes here: written [cover] in a draft, and a picture once it's in Anki.
+    static func hasCover(_ html: String) -> Bool { html.contains("[cover]") || html.contains(#/<img[^>]*anki-read-/#) }
     static func shown(_ html: String) -> AttributedString {
         var out = AttributedString(), bold = 0, italic = 0, under = 0, hidden = 0
-        var rest = Substring(html)
+        var rest = Substring(html.replacingOccurrences(of: "[cover]", with: ""))
         func add(_ s: some StringProtocol) {
             guard !s.isEmpty else { return }
             if hidden > 0, let hint = s.range(of: "::") {

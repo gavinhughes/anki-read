@@ -6,8 +6,11 @@ A Mac app that turns the chapters you read into [Anki](https://apps.ankiweb.net)
 
 - **Your card types.** It uses the note types you already have and learns your style from notes you've written.
 - **Your highlights.** Say what each color means: always make a note, of interest, already in Anki, or ignore. Or turn highlights off.
-- **Your say.** Edit a draft, leave it out, rewrite it as another card type, or ask for more. Tell the AI what to change ("nothing in Latin") and it remembers, for this book or for every book.
+- **Your say.** Edit a draft, leave it out, delete it, rewrite it as another card type, or ask for more. Notes already in Anki open there with one click. Tell the AI what to change ("nothing in Latin") and it remembers, for this book or for every book.
 - **Backed by the book.** Each note shows the passage it comes from.
+- **For the story or for the facts.** For a novel you get a few notes on the gist of each chapter, and any that offer a real fact say whether the AI can confirm it. For other books you get facts, ideas and causes. The AI picks which, and leaves out sections like the index. You can change both.
+- **The book itself.** Notes on who wrote it, when it was first published, and its cover.
+- **Good cards by default.** The prompts follow well-known advice for writing Anki cards. You can read and change them in Settings.
 - **Progress you can see.** If you like, passages change color in your book once they're in Anki.
 - **The AI you already have.** Your ChatGPT, Claude or Google plan, or an OpenRouter key.
 
@@ -15,15 +18,22 @@ Each chapter gets a deck of its own, `Readest::Book::01 Chapter` unless you chan
 
 ## Get it
 
-Download `Anki-Read.dmg` from [Releases](https://github.com/gavinhughes/anki-read/releases), open it, and drag Anki Read to Applications. It's for Macs with Apple silicon (M1 or later).
+**[Download Anki Read](https://github.com/gavinhughes/anki-read/releases/latest/download/Anki-Read.dmg)** for Macs with Apple silicon (M1 or later) and macOS 14 or later.
 
-The app isn't notarized by Apple yet, so the first time you open it, macOS says it can't check it. Choose Done, open System Settings > Privacy & Security, scroll down, and choose Open Anyway. You only do this once.
+1. Open `Anki-Read.dmg` and drag Anki Read to Applications.
+2. Open Anki Read. The app isn't notarized by Apple yet, so macOS says it can't check it. Choose Done.
+3. Open System Settings > Privacy & Security, scroll down, and choose Open Anyway. You only do this once for each version.
+4. In Anki, choose Tools > Add-ons > Get Add-ons, enter `2055492159` to install AnkiConnect, and restart Anki.
+5. In Anki Read, open Settings (⌘,) and choose your AI.
+6. Press ⌘N to add a book from Readest, pick a chapter you've read, and press Create.
+
+To update, download it again and replace the app. Your drafts and settings stay. This is an early version, so if something doesn't work, please [open an issue](https://github.com/gavinhughes/anki-read/issues). [All versions](https://github.com/gavinhughes/anki-read/releases)
 
 ## What you need
 
 - macOS 14 or later
 - [Readest](https://readest.com), with books in EPUB format. Copy-protected books can't be read.
-- Anki with the [AnkiConnect](https://ankiweb.net/shared/info/2055492159) add-on: in Anki, choose Tools > Add-ons > Get Add-ons, enter `2055492159`, and restart Anki
+- [Anki](https://apps.ankiweb.net) with the [AnkiConnect](https://ankiweb.net/shared/info/2055492159) add-on
 - An AI, any one of these:
 
 | | What it takes |
@@ -37,7 +47,7 @@ No plan is used until you choose it. When a plan reaches its limit the app stops
 
 ## Your data
 
-The AI you choose is sent the chapter, your highlights in it, your rules, and some of your Anki notes as examples of your style. Settings > Cards limits those examples to one deck, or to none. Nothing is sent anywhere else.
+The AI you choose is sent the prompt, the chapter, your highlights in it, your rules, notes you've corrected, and some of your Anki notes as examples of your style. Settings > Cards limits those examples to one deck, or to none. When you add a book, the AI is sent its title, author and list of sections, to tell whether you'd read it for the story or for facts and which sections to leave out. Nothing is sent anywhere else.
 
 Drafts and settings are in `~/Library/Application Support/Anki Read`. So is your ChatGPT sign-in, in a file only you can read; signing out in Settings ends it. An OpenRouter key is kept in the Mac's Keychain.
 
@@ -68,6 +78,7 @@ The app in `mac/` is only the screens. It runs the engine, `main.mjs`, with the 
 |---|---|
 | `engine/engine.mjs` | Books, drafts, rules and settings |
 | `engine/cards.mjs` | What the AI is asked, and what's accepted from it |
+| `engine/prompt.mjs` | The default prompts: how notes should be written |
 | `engine/epub.mjs` | Chapters, and finding a passage in the book |
 | `engine/anki.mjs` | Anki |
 | `engine/sources/readest.mjs` | Readest |

@@ -10,10 +10,14 @@ final class AppModel {
     private(set) var stopped: String?
     var notice: String?
     var adding = false
+    /// The book you're being asked about removing.
+    var removing: Book?
+    /// What's selected above a book's chapters when it isn't one of them.
+    static let bookSettings = "settings"
     private(set) var signingIn = false
-    var bookID: String? { didSet { if bookID != oldValue { chapterKey = nil; lookAgain() } } }
+    var bookID: String? { didSet { if bookID != oldValue { chapterKey = Self.bookSettings; lookAgain() } } }
     var chapterKey: String?
-    /// What's typed about the drafts of each chapter, kept while you look at another.
+    /// What's typed about the drafts of each chapter, and about single notes, kept while you look at another.
     var feedback: [String: String] = [:]
     private var engine: Engine?
 
@@ -79,6 +83,11 @@ final class AppModel {
 
     private static let ankiID = "net.ankiweb.anki"
     var ankiRunning: Bool { !NSRunningApplication.runningApplications(withBundleIdentifier: Self.ankiID).isEmpty }
+    /// Opens a note in Anki, where it can be changed or deleted. What changed shows here when you come back.
+    func editInAnki(_ book: Book, _ chapter: Chapter, _ note: Note) async {
+        guard await call("showInAnki", book.id, chapter.key, note.id) != nil, let anki = NSRunningApplication.runningApplications(withBundleIdentifier: Self.ankiID).first else { return }
+        NSApp.yieldActivation(to: anki); anki.activate()
+    }
     func openAnki() async {
         guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: Self.ankiID) else { notice = "I can’t find Anki on this Mac. You can get it from apps.ankiweb.net."; return }
         let c = NSWorkspace.OpenConfiguration(); c.activates = false

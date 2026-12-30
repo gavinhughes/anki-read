@@ -7,8 +7,9 @@ struct SettingsView: View {
             TabView {
                 AITab(state: s).tabItem { Label("AI", systemImage: "sparkles") }
                 CardsTab(state: s).tabItem { Label("Cards", systemImage: "rectangle.on.rectangle") }
+                PromptTab(settings: s.settings).tabItem { Label("Prompt", systemImage: "text.alignleft") }
                 HighlightsTab(state: s).tabItem { Label("Highlights", systemImage: "highlighter") }
-                Form { Section { RuleList(rules: s.settings.rules) { model.save(["rules": $0]) } } footer: { Text("The AI follows these in every book. A book can have rules of its own too.") } }
+                Form { Section { RuleList(rules: s.settings.rules) { model.save(["rules": $0]) } } footer: { Text("The AI follows these in every book. A book can have rules of its own too. A rule that came from a note you corrected also keeps that note as an example, until you remove the rule.") } }
                     .formStyle(.grouped).tabItem { Label("Rules", systemImage: "list.bullet.clipboard") }
             }.frame(width: 560, height: 520)
         } else { ProgressView().frame(width: 560, height: 520) }
@@ -50,7 +51,7 @@ private struct AITab: View {
                 }
             } }
             Section("What the AI is sent") {
-                Text("The chapter, your highlights in it, your rules, and some of your own Anki notes as examples of your style. You can choose which notes under Cards.").foregroundStyle(.secondary)
+                Text("The prompt, the chapter, your highlights in it, your rules, notes you’ve corrected, and some of your own Anki notes as examples of your style. You can choose which notes under Cards. When you add a book, its title, author and list of sections, to tell whether you’d read it for the story or for facts, and what to leave out.").foregroundStyle(.secondary)
             }
         }.formStyle(.grouped)
     }
@@ -101,7 +102,7 @@ private struct CardsTab: View {
             Section {
                 Stepper(value: Binding(get: { state.settings.count }, set: { model.save(["count": $0]) }), in: 5...100, step: 5) { LabeledContent("Notes for a new chapter", value: "\(state.settings.count)") }
                 TextField("Deck", text: $deck).onSubmit { model.save(["deck": deck]) }
-            } footer: { Text("Press Return to save the deck. {app}, {book}, {author}, {number} and {chapter} are filled in, and :: starts a deck inside another.") }
+            } footer: { Text("For a story the AI writes only a few, going by the prompt. A book can have its own number, in its settings. Press Return to save the deck. {app}, {book}, {author}, {number} and {chapter} are filled in, and :: starts a deck inside another.") }
             Section {
                 Picker("Learn my style from", selection: Binding(get: { state.settings.style }, set: { model.save(["style": $0]) })) {
                     Text("All my notes").tag(""); Text("Nothing").tag("none"); Divider()
@@ -119,6 +120,40 @@ private struct CardsTab: View {
             } header: { Text("Card types") } footer: { if state.settings.auto { Text("The ones you’ve used most in the last year: \(state.settings.types.joined(separator: ", ")).") } }
         }.formStyle(.grouped).onAppear { deck = state.settings.deck }
     }
+}
+
+/// The instructions that go with every request for notes, for a story and for facts.
+private struct PromptTab: View {
+    var settings: AppState.Settings
+    @State private var focus = AppModel.shared.book?.story == true ? "story" : "facts"
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Picker("Make notes about", selection: $focus) { Text("The story").tag("story"); Text("Facts and ideas").tag("facts") }.pickerStyle(.segmented).labelsHidden().fixedSize().frame(maxWidth: .infinity)
+            Text("The AI gets these instructions every time it writes or changes a note, in books you read for \(focus == "story" ? "the story" : "facts and ideas"). Your rules are added to them, and win if the two disagree.").foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            PromptEditor(focus: focus, saved: settings.prompts[focus] ?? "", usual: settings.defaultPrompts[focus] ?? "").id(focus)
+        }.padding(20)
+    }
+}
+private struct PromptEditor: View {
+    var focus: String, saved: String, usual: String
+    @Environment(AppModel.self) private var model
+    @State private var text: String?
+    @State private var restoring = false
+    private var shown: String { text ?? saved }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            TextEditor(text: Binding(get: { shown }, set: { text = $0 })).font(.body).padding(6).background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6)).overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.separator) }.accessibilityLabel("Prompt")
+            HStack {
+                Text("Changes are saved as you type.").foregroundStyle(.secondary)
+                Spacer()
+                Button("Restore Default") { restoring = true }.disabled(shown == usual)
+            }
+        }
+            .task(id: text) { if (try? await Task.sleep(for: .seconds(0.5))) != nil { save() } }
+            .onDisappear { save(); text = nil }
+            .confirmationDialog("Restore the default prompt?", isPresented: $restoring) { Button("Restore", role: .destructive) { text = usual } } message: { Text("Your changes to it will be lost. Your rules stay.") }
+    }
+    private func save() { if let text, text != saved { model.save(["prompts": [focus: text]]) } }
 }
 
 private struct HighlightsTab: View {
@@ -154,7 +189,7 @@ struct RuleList: View {
     @State private var new = ""
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if rules.isEmpty { Text("None yet. What you tell the AI about its drafts is added here.").foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+            if rules.isEmpty { Text("None yet. What you tell the AI about its notes is added here.").foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
             ForEach(Array(rules.enumerated()), id: \.element) { i, r in
                 Rule(text: r, change: { t in var l = rules; l[i] = t; save(l) }, remove: { save(rules.filter { $0 != r }) })
             }

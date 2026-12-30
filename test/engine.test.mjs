@@ -5,6 +5,7 @@ import path from 'node:path'
 import { Anki, cardCount } from '../engine/anki.mjs'
 import { clean } from '../engine/cards.mjs'
 import { Engine } from '../engine/engine.mjs'
+import { PROMPTS } from '../engine/prompt.mjs'
 import { Readest } from '../engine/sources/readest.mjs'
 import { Store } from '../engine/store.mjs'
 import * as pretend from './pretend.mjs'
@@ -26,7 +27,7 @@ test('the library offers only books that can be used and aren’t added', async 
   const { e, a, id } = await setup(t)
   assert.deepEqual((await e.library()).map(b => [b.title, b.problem]), [['Charts', 'PDF files aren’t supported yet']])
   assert.ok(a.decks.has('Readest::The Coast: A Primer'))
-  assert.deepEqual(e.view().books[0].chapters.map(c => c.deck).slice(0, 2), ['Readest::The Coast: A Primer::Copyright', 'Readest::The Coast: A Primer::01 Tides'])
+  assert.deepEqual(e.view().books[0].chapters.map(c => c.deck).slice(1, 3), ['Readest::The Coast: A Primer::Copyright', 'Readest::The Coast: A Primer::01 Tides'])
   e.removeBook(id); assert.equal(e.view().books.length, 0); assert.equal((await e.library()).length, 2)
 })
 test('the AI gets the chapter, the highlights with their meaning, the person’s own card types and notes', async t => {
@@ -35,7 +36,7 @@ test('the AI gets the chapter, the highlights with their meaning, the person’s
   await e.create(id, tides, 2)
   assert.match(asked(), /<chapter>\nTides\nThe moon/); assert.doesNotMatch(asked(), /A mole is/)
   assert.match(asked(), /1\. \(of interest[^)]*\) two high tides a day\n2\. \(must become a note\) stand/)
-  assert.match(asked(), /- No dates\./); assert.match(asked(), /\[Both\] Front: old Front/)
+  assert.match(asked(), /1\. No dates\./); assert.match(asked(), /\[Both\] Front: old Front/)
   assert.match(told(), /"Both": fields \["Front","Back"\]\. card 1 asks with Front and answers with Back; card 2 asks with Back/); assert.doesNotMatch(told(), /Occlusion|Unused/)
   assert.deepEqual(view().notes.map(n => [n.type, n.cards, n.color, n.found]), [['Both', 2, '', true], ['Cloze', 1, 'blue', true]])
   assert.deepEqual(view().highlights, [{ color: 'yellow', count: 1 }, { color: 'blue', count: 1 }])
@@ -57,6 +58,53 @@ test('drafts can be edited, left out and converted, and nothing reaches Anki unt
   ai.answers.push({ notes: [note('Basic', { Front: 'Slack water?', Back: 'Again' }, 'x')] }); await e.create(id, tides, 1); assert.match(asked(), /<turned_down>\n- Front: Bad/)
   await e.import(id, tides); assert.match(view().notes[2].problem, /already has a note/); assert.equal(view().notes[2].anki, undefined)
 })
+test('the prompt for a story or for facts goes with every request, as the person left it', async t => {
+  const { e, ai, id, tides, view, told, make } = await setup(t), prompts = () => e.view().settings.prompts; ai.answers.push({ notes: [MOON] }); await e.create(id, tides, 1); assert.ok(told().includes(PROMPTS.facts)); assert.deepEqual(prompts(), PROMPTS)
+  e.saveSettings({ prompts: { facts: ' Ask only about ships.\n' } }); ai.answers.push({ rule: '', updates: 0, notes: [MOON] }); await e.correct(id, tides, view().notes[0].id, 'x', 'once')
+  assert.match(told(), /\n\nAsk only about ships\.\n\n/); assert.ok(!told().includes(PROMPTS.facts)); assert.match(told(), /field names/, 'what the app itself needs is still there'); assert.deepEqual(make().view().settings.prompts, { ...PROMPTS, facts: 'Ask only about ships.' })
+  e.saveBook(id, { focus: 'story' }); ai.answers.push({ notes: [MOON] }); await e.create(id, tides, 1); assert.ok(told().includes(PROMPTS.story))
+  for (const usual of [PROMPTS.facts, ' ']) { e.saveSettings({ prompts: { facts: 'x' } }); e.saveSettings({ prompts: { facts: usual } }); assert.deepEqual(prompts(), PROMPTS); assert.equal(e.settings.prompts.facts, '', 'so a better default reaches them') }
+})
+test('the AI is asked once what a book is read for, and the person has the last word', async t => {
+  const { e, r, ai, id, tides, told } = await setup(t), focus = () => e.view().books[0].focus; await e.look(id); assert.deepEqual([focus(), ai.sorted], ['facts', 1])
+  e.saveBook(id, { focus: 'story' }); await e.look(id); assert.deepEqual([focus(), ai.sorted], ['story', 1]); assert.throws(() => e.saveBook(id, { focus: 'poem' }), /Unknown/)
+  e.removeBook(id); ai.focus = Object.assign(new Error('No connection'), { kind: 'offline' }); await e.addBook('readest', 'abc'); await e.look(id); assert.equal(focus(), '')
+  ai.focus = 'story'; ai.answers.push({ notes: [MOON] }); await e.create(id, tides); assert.equal(focus(), 'story', 'found out before writing'); assert.match(told(), /only as many notes as the instructions above call for/)
+})
+test('a story gets a few notes that say what’s a fact; facts get the usual number and aren’t asked about', async t => {
+  const { e, ai, id, tides, view, told } = await setup(t, { count: 12 }), truths = () => view().notes.map(n => n.truth), schema = () => JSON.stringify(ai.asked.at(-1).schema)
+  ai.answers.push({ notes: [] }); const usual = e.create(id, tides); assert.equal(view().busy, 'Writing 12 notes…'); await usual; assert.match(told(), /Write 12 notes: /); assert.doesNotMatch(told() + schema(), /truth/)
+  e.saveBook(id, { focus: 'story' }); ai.answers.push({ notes: [{ ...MOON, truth: 'confirmed' }, { ...STAND, truth: 'story' }] }); const few = e.create(id, tides); assert.equal(view().busy, 'Writing a few notes…'); await few
+  assert.match(told(), /only as many notes/); assert.match(told(), /"truth" is/); assert.match(schema(), /truth/); const [moon, stand] = view().notes
+  e.edit(id, tides, moon.id, { ...moon.fields, Extra: '' }); assert.deepEqual(truths(), ['confirmed', 'story'], 'nothing changed'); e.edit(id, tides, moon.id, { ...moon.fields, Back: 'The sun' }); assert.deepEqual(truths(), [undefined, 'story'], 'the AI said that about its own words')
+  ai.answers.push({ notes: [note('Basic', { Front: 'Slack water?', Back: 'Stand' }, 'x', 0, { truth: 'unsure' })] }); await e.convert(id, tides, stand.id, 'Basic'); assert.deepEqual(truths(), [undefined, 'unsure'])
+  ai.answers.push({ notes: [] }); await e.create(id, tides, 7); assert.match(told(), /Write 7 notes, even if/)
+  e.saveBook(id, { count: 3 }); ai.answers.push({ notes: [] }); await e.create(id, tides); assert.match(told(), /Write 3 notes/, 'the book’s own number'); ai.answers.push({ notes: [] }); await e.create(id, tides, 0); assert.match(told(), /only as many notes/, 'chosen this time'); e.saveBook(id, { count: null }); assert.equal(e.view().books[0].count, undefined)
+})
+test('the book itself gets notes on the parts asked for, with its cover', async t => {
+  const { e, r, a, ai, id, view, told, asked, key } = await setup(t), about = key('About the Book'), page = () => view('About the Book'); assert.equal(e.view().books[0].chapters[0].key, about); assert.throws(() => e.createAbout(id, ['x']), /Choose/)
+  const wrote = note('Basic', { Front: 'Who wrote <i>The Coast</i>?', Back: 'A. Writer' }, 'All rights reserved.', 0, { truth: 'confirmed', part: 'authors' }), cover = note('Basic', { Front: '[cover]', Back: '<i>The Coast</i>' }, '', 0, { truth: 'confirmed', part: 'cover' })
+  ai.answers.push({ notes: [wrote, { ...wrote, part: 'date' }] }); await e.createAbout(id, ['authors']); assert.match(told(), /Write one note about the book itself[^]*- "authors": Who/); assert.doesNotMatch(told(), /- "(cover|date)":/); assert.match(asked(), /<chapter>\nAll rights reserved\.\n<\/chapter>/); assert.match(told(), /"truth" is "confirmed" if/)
+  assert.deepEqual(page().notes.map(n => n.part), ['authors'], 'nothing that wasn’t asked for'); e.deleteDraft(id, about, page().notes[0].id)
+  const file = path.join(r.home, 'cover.png'); fs.writeFileSync(file, Buffer.from([0xFF, 0xD8, 1])); e.book(id).cover = file; ai.answers.push({ notes: [wrote, cover] }); await e.createAbout(id, ['cover', 'authors']); assert.match(told(), /Write 2 notes/); assert.doesNotMatch(asked(), /turned_down/, 'it can be made again')
+  assert.deepEqual(page().notes.map(n => [n.fields.Front, n.cards, n.found, n.part]), [['Who wrote <i>The Coast</i>?', 1, true, 'authors'], ['[cover]', 1, false, 'cover']])
+  ai.answers.push({ rule: '', updates: 0, notes: [wrote] }); await e.correct(id, about, page().notes[0].id, 'x', 'once'); assert.equal(page().notes[0].part, 'authors')
+  await e.import(id, about); assert.equal(page().problem, ''); const image = `<img src="anki-read-${id}.jpg">`, n = [...a.notes.values()].at(-1); assert.deepEqual([n.deck, n.fields.Front, a.media[`anki-read-${id}.jpg`]], ['Readest::The Coast: A Primer::About the Book', image, '/9gB'])
+  assert.deepEqual([page().notes[1].fields.Front, page().notes[1].cards], [image, 1])
+  const old = e.book(id); old.chapters.shift(); e.save(old); assert.equal(new Engine({ store: e.store, sources: [], ai, anki: e.anki }).books.get(id).chapters[0].key, about, 'books added before this get the page too')
+})
+test('the AI leaves out sections that aren’t worth notes, and the person can change that', async t => {
+  const { e, ai, id, key, view } = await setup(t), left = () => e.view().books[0].chapters.filter(c => c.excluded !== undefined).map(c => [c.title, c.excluded]), decks = () => e.view().books[0].chapters.map(c => c.deck.split('::')[2])
+  assert.deepEqual(left(), [['Copyright', true]], 'by its title, until the AI says'); e.removeBook(id); ai.exclude = [1, 5, 9]; await e.addBook('readest', 'abc'); await e.look(id)
+  assert.deepEqual(left(), [['Copyright', true], ['Lenses', true]]); assert.match(ai.sortedOut, /1\. Copyright \(3 words\)\n2\. Tides/); assert.deepEqual(decks(), ['About the Book', 'Copyright', '01 Tides', '02 Harbors', '03 Lights', 'Lenses'])
+  e.saveBook(id, { include: key('Lenses') }); e.saveBook(id, { exclude: key('Lights') }); assert.deepEqual(left(), [['Copyright', true], ['Lights', true], ['Lenses', false]]); await e.look(id); assert.equal(view('Lenses').excluded, false, 'the AI isn’t asked again')
+})
+test('a deleted draft is gone for good, and the AI is told not to write it again', async t => {
+  const { e, ai, id, tides, view, asked, make } = await setup(t); ai.answers.push({ notes: [MOON, STAND] }); await e.create(id, tides, 2); const [moon, stand] = view().notes
+  e.deleteDraft(id, tides, moon.id); assert.deepEqual(view().notes.map(n => n.id), [stand.id]); assert.equal(make().view().books[0].chapters[2].notes.length, 1); assert.throws(() => e.deleteDraft(id, tides, moon.id), /isn’t here/)
+  ai.answers.push({ notes: [] }); await e.create(id, tides, 1); assert.match(asked(), /<turned_down>\n- Front: What pulls/)
+  await e.import(id, tides); assert.throws(() => e.deleteDraft(id, tides, stand.id), /isn’t here/, 'one in Anki is safe')
+})
 test('feedback changes the drafts and is remembered for this book, every book, or not at all', async t => {
   const { e, ai, id, tides, key, view, asked, make } = await setup(t), fresh = note('Basic', { Front: 'How long is a stand?', Back: 'Minutes' }, 'It lasts minutes.')
   ai.answers.push({ notes: [MOON, STAND] }); await e.create(id, tides, 2)
@@ -64,9 +112,33 @@ test('feedback changes the drafts and is remembered for this book, every book, o
   assert.match(asked(), /<reader_says>\ngreat, but no cloze/); assert.deepEqual(view().notes.map(n => n.type), ['Both', 'Basic']); assert.deepEqual(e.view().books[0].rules, ['No cloze notes.']); assert.deepEqual(e.view().settings.rules, [])
   ai.answers.push({ rule: 'Keep it short.', drop: [1], notes: [] }); await e.feedback(id, tides, 'drop the first', 'all'); assert.deepEqual(view().notes.map(n => n.type), ['Basic']); assert.deepEqual(e.view().settings.rules, ['Keep it short.'])
   ai.answers.push({ rule: 'Never.', drop: [], notes: [] }); await e.feedback(id, tides, 'x', 'once'); assert.equal(e.view().books[0].rules.length, 1)
-  ai.answers.push({ notes: [MOON] }); await e.create(id, key('Harbors'), 1); assert.match(asked(), /<readers_rules>\n- Keep it short\.\n- No cloze notes\./)
+  ai.answers.push({ notes: [MOON] }); await e.create(id, key('Harbors'), 1); assert.match(asked(), /<readers_rules>\n1\. Keep it short\.\n2\. No cloze notes\./)
   ai.answers.push(Object.assign(new Error('Your plan has reached its limit.'), { kind: 'plan' })); await e.feedback(id, tides, 'y', 'all'); assert.match(view().problem, /limit/); assert.equal(view().notes.length, 1)
-  const again = make(); assert.deepEqual([again.view().books[0].rules, again.view().settings.rules, again.view().books[0].chapters[1].notes.length], [['No cloze notes.'], ['Keep it short.'], 1], 'kept after a restart')
+  const again = make(); assert.deepEqual([again.view().books[0].rules, again.view().settings.rules, again.view().books[0].chapters[2].notes.length], [['No cloze notes.'], ['Keep it short.'], 1], 'kept after a restart')
+})
+test('what’s said about one note changes it and teaches the AI, for every later chapter', async t => {
+  const { e, a, ai, id, tides, key, view, asked, make } = await setup(t), list = note('Basic', { Front: 'What is slack water like?', Back: '- a stand<br>- short' }, 'It lasts minutes.', 2), short = [note('Basic', { Front: 'Slack water?', Back: 'A stand' }, 'It lasts minutes.'), note('Basic', { Front: 'How long is it?', Back: 'Minutes' }, 'It lasts minutes.')]
+  ai.answers.push({ notes: [MOON, list] }); await e.create(id, tides, 2); const [moon, slack] = view().notes
+  ai.answers.push({ rule: 'No lists.', updates: 0, notes: short }, { rule: 'No lists or long answers.', updates: 1, notes: [] })
+  const one = e.correct(id, tides, slack.id, 'the back is a list', 'all'), two = e.correct(id, tides, moon.id, 'too long, drop it', 'all')
+  assert.deepEqual(view().notes.map(n => [n.busy, n.said]), [[true, 'too long, drop it'], [true, 'the back is a list']]); assert.throws(() => e.edit(id, tides, moon.id, { Front: 'x' }), /still being changed/)
+  await assert.rejects(e.import(id, tides), /still busy/); assert.equal(make().view().books[0].chapters[2].notes[0].said, 'too long, drop it', 'nothing typed is lost if the app quits')
+  await Promise.all([one, two])
+  assert.match(asked(), /<readers_rules>\n1\. No lists\./, 'the second knows what the first taught'); assert.match(asked(), /<drafts>\n1\. \[Both\][^\n]*\n<\/drafts>/)
+  assert.deepEqual(view().notes.map(n => [n.fields.Back, n.out, n.color, n.busy, n.said]), [['The moon', true, '', false, undefined], ['A stand', false, 'blue', false, undefined], ['Minutes', false, 'blue', false, undefined]]); assert.equal(view().notes[1].id, slack.id)
+  assert.deepEqual(e.view().settings.rules, ['No lists or long answers.']); assert.equal(view().notes[0].learned, 'No lists or long answers.')
+  const again = make(); await again.refresh(); ai.answers.push({ notes: [STAND] }); await again.create(id, key('Harbors'), 1)
+  assert.match(asked(), /<readers_corrections>\nDraft: \[Basic\] Front: What is slack water like\? \| Back: - a stand<br>- short\nThe reader said: the back is a list\nIt became: \[Basic\] Front: Slack water\? \| Back: A stand and \[Basic\]/); assert.match(asked(), /It became: nothing/)
+  again.saveSettings({ rules: ['Never lists.'] }); ai.answers.push({ notes: [] }); await again.create(id, tides, 1); assert.match(asked(), /the back is a list/, 'reworded')
+  again.saveSettings({ rules: [] }); ai.answers.push({ notes: [] }); await again.create(id, tides, 1); assert.doesNotMatch(asked(), /readers_corrections/, 'removing a rule forgets where it came from')
+})
+test('a note in Anki is learned from but not changed, and words that didn’t get through are kept', async t => {
+  const { e, a, ai, id, tides, view, asked, key } = await setup(t); ai.answers.push({ notes: [MOON] }); await e.create(id, tides, 1); await e.import(id, tides); const [n] = view().notes, inAnki = structuredClone(a.notes.get(n.anki))
+  ai.answers.push(Object.assign(new Error('Your plan has reached its limit.'), { kind: 'plan' })); await e.correct(id, tides, n.id, 'say why', 'book'); assert.deepEqual([view().notes[0].said, view().notes[0].problem, view().notes[0].busy], ['say why', 'Your plan has reached its limit.', false])
+  ai.answers.push({ rule: 'Ask why.', updates: 0, notes: [note('Basic', { Front: 'Why two bulges?', Back: 'The moon' }, 'x')] }); await e.correct(id, tides, n.id, 'say why', 'book')
+  assert.deepEqual(view().notes.map(n => [n.fields.Front, n.problem, n.said]), [[MOON.fields[0].value, undefined, undefined]]); assert.deepEqual(a.notes.get(n.anki), inAnki); assert.deepEqual(e.view().books[0].rules, ['Ask why.'])
+  ai.answers.push({ notes: [STAND] }); await e.create(id, key('Harbors'), 1); assert.match(asked(), /It became: \[Basic\] Front: Why two bulges\?/)
+  e.correct(id, tides, n.id, ' ', 'book'); ai.answers.push({ rule: 'Never.', updates: 0, notes: [] }); await e.correct(id, tides, n.id, 'x', 'once'); assert.deepEqual(e.view().books[0].rules, ['Ask why.']); assert.equal(view().notes[0].learned, undefined)
 })
 test('what’s in Anki is colored in Readest', async t => {
   const { e, r, ai, id, tides, state, home } = await setup(t, { mark: true })
@@ -93,6 +165,10 @@ test('notes edited or deleted in Anki show that way, and another profile’s are
   const { e, a, ai, id, tides, view } = await setup(t); ai.answers.push({ notes: [MOON, STAND] }); await e.create(id, tides, 2); await e.import(id, tides)
   const [one, two] = view().notes.map(n => n.anki); a.notes.get(one).fields.Back = 'Edited'; a.notes.delete(two); a.profile = 'Someone else'; await e.look(id); assert.equal(view().notes[0].fields.Back, 'The moon')
   a.profile = 'Me'; await e.look(id); assert.equal(view().notes[0].fields.Back, 'Edited'); assert.deepEqual(view().notes.map(n => !!n.gone), [false, true])
+})
+test('a note in Anki can be opened there', async t => {
+  const { e, a, ai, id, tides, view } = await setup(t); ai.answers.push({ notes: [MOON] }); await e.create(id, tides, 1); const [n] = view().notes; await assert.rejects(e.showInAnki(id, tides, n.id), /isn’t in Anki/)
+  await e.import(id, tides); await e.showInAnki(id, tides, n.id); assert.equal(a.browsed, `nid:${view().notes[0].anki}`); assert.equal(a.selected, 77, 'by its card'); a.profile = 'Someone else'; await assert.rejects(e.showInAnki(id, tides, n.id), /another Anki profile, “Me”/)
 })
 test('with Anki closed, notes can still be written but not sent', async t => {
   const { e, a, ai, id, tides, view } = await setup(t); a.close(); ai.answers.push({ notes: [MOON] }); await e.create(id, tides, 1); assert.equal(view().notes.length, 1); await e.import(id, tides); assert.match(view().problem, /can’t reach Anki/); assert.equal(view().notes[0].anki, undefined)

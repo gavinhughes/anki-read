@@ -45,11 +45,13 @@ const TYPES = {
 /** An AnkiConnect with a few card types and one old note of each. */
 export async function anki() {
   const notes = new Map(Object.entries(TYPES).filter(([, t]) => t.used).map(([type, t], i) => [i + 1, { type, deck: 'Old', fields: Object.fromEntries(t.fields.map(f => [f, `<div>old ${f}</div>`])) }]))
-  const decks = new Set(['Old']), state = { notes, decks, profile: 'Me', url: '' }
+  const decks = new Set(['Old']), state = { notes, decks, profile: 'Me', url: '', media: {} }
   const DO = {
     getActiveProfile: () => state.profile, version: () => 6, modelNames: () => Object.keys(TYPES), deckNames: () => [...decks], createDeck: p => { decks.add(p.deck); return 1 },
     modelFieldNames: p => TYPES[p.modelName].fields, modelTemplates: p => Object.fromEntries(TYPES[p.modelName].cards.map(([Front, Back], i) => [`Card ${i + 1}`, { Front, Back }])),
     findNotes: p => { const type = p.query.match(/"note:([^"]+)"/)[1]; return /added:365/.test(p.query) ? Array(TYPES[type].used).fill(1) : [...notes].filter(([, n]) => n.type === type).map(([id]) => id) },
+    storeMediaFile: p => { state.media[p.filename] = p.data; return p.filename },
+    guiBrowse: p => { state.browsed = p.query; return [77] }, guiSelectNote: p => { state.selected = p.note; return true },
     notesInfo: p => p.notes.map(id => { const n = notes.get(id); return n ? { noteId: id, modelName: n.type, fields: Object.fromEntries(Object.entries(n.fields).map(([k, value], order) => [k, { value, order }])) } : {} }),
     canAddNotes: p => p.notes.map(n => ![...notes.values()].some(o => o.deck === n.deckName && Object.values(o.fields)[0] === Object.values(n.fields)[0])),
     addNotes: p => p.notes.map(n => { const id = 100 + notes.size; notes.set(id, { type: n.modelName, deck: n.deckName, fields: n.fields, tags: n.tags }); return id }),
@@ -67,8 +69,8 @@ export async function anki() {
 
 /** Answers with whatever is next in line, and keeps what it was asked. */
 export const ai = () => ({
-  asked: [], answers: [], check: async () => false, openrouter: { checkKey: async () => ({}) },
+  asked: [], answers: [], focus: 'facts', exclude: [1], sorted: 0, check: async () => false, openrouter: { checkKey: async () => ({}) },
   ways: () => [{ id: 'claude', name: 'Claude plan', ready: true, models: [{ id: 'm1', name: 'M1' }] }],
-  async ask(q) { this.asked.push(q); const a = this.answers.shift(); if (a instanceof Error) throw a; return { data: a } },
+  async ask(q) { if (q.messages.map(m => m.role).join() !== 'system,user') throw new Error('own-ai takes a system message and a user message'); if (q.name === 'sort') { this.sorted++; this.sortedOut = q.messages[1].content; if (this.focus instanceof Error) throw this.focus; return { data: { focus: this.focus, exclude: this.exclude } } } this.asked.push(q); const a = this.answers.shift(); if (a instanceof Error) throw a; return { data: a } },
 })
 export const note = (type, fields, quote, highlight = 0, more = {}) => ({ type, fields: Object.entries(fields).map(([name, value]) => ({ name, value })), quote, highlight, ...more })

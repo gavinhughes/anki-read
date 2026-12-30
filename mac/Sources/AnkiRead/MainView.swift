@@ -14,12 +14,15 @@ struct MainView: View {
                     Group { if let b = model.book { ChapterList(book: b) } else { Color.clear } }.navigationSplitViewColumnWidth(min: 240, ideal: 290)
                 } detail: {
                     if let b = model.book, let c = model.chapter { ChapterPage(book: b, chapter: c).id(b.id + c.key) }
-                    else if state.books.isEmpty { Welcome() }
-                    else { ContentUnavailableView("Choose a chapter", systemImage: "text.book.closed", description: Text("Pick one you’ve read, and make notes from it.")) }
+                    else if let b = model.book { BookSettings(book: b).id(b.id) }
+                    else { Welcome() }
                 }
             } else { ProgressView() }
         }
         .sheet(isPresented: $model.adding) { AddBook() }
+        .confirmationDialog("Remove “\(model.removing?.title ?? "")” from Anki Read?", isPresented: Binding(get: { model.removing != nil }, set: { if !$0 { model.removing = nil } }), presenting: model.removing) { b in
+            Button("Remove", role: .destructive) { model.does("removeBook", b.id) }
+        } message: { _ in Text("Its drafts and rules are deleted. Notes already in Anki stay there, and the book stays in your reading app.") }
         .alert("Anki Read", isPresented: Binding(get: { model.notice != nil }, set: { if !$0 { model.notice = nil } })) { Button("OK") {} } message: { Text(model.notice ?? "") }
     }
 }
@@ -41,7 +44,6 @@ private struct Welcome: View {
 private struct BookList: View {
     var books: [Book]
     @Environment(AppModel.self) private var model
-    @State private var removing: Book?
     var body: some View {
         @Bindable var model = model
         List(selection: $model.bookID) {
@@ -53,13 +55,10 @@ private struct BookList: View {
                         if b.inAnki > 0 { Text("\(b.inAnki) in Anki").font(.caption).foregroundStyle(.secondary) }
                     }
                 }.padding(.vertical, 3).tag(b.id)
-                    .contextMenu { Button("Remove Book…") { removing = b } }
+                    .contextMenu { Button("Remove Book…") { model.removing = b } }
             }
         }
         .toolbar { ToolbarItem { Button { model.adding = true } label: { Label("Add Book", systemImage: "plus") }.help("Add a book (⌘N)") } }
-        .confirmationDialog("Remove “\(removing?.title ?? "")” from Anki Read?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { b in
-            Button("Remove", role: .destructive) { model.does("removeBook", b.id) }
-        } message: { _ in Text("Its drafts and rules are deleted. Notes already in Anki stay there, and the book stays in your reading app.") }
     }
 }
 
@@ -76,36 +75,39 @@ struct Cover: View {
 private struct ChapterList: View {
     var book: Book
     @Environment(AppModel.self) private var model
-    @State private var rules = false
     var body: some View {
         @Bindable var model = model
         List(selection: $model.chapterKey) {
-            ForEach(book.chapters) { c in
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(c.title).foregroundStyle(c.minor ? .secondary : .primary).lineLimit(2)
-                    HStack(spacing: 8) {
-                        if !c.busy.isEmpty { ProgressView().controlSize(.mini) }
-                        if !c.inAnki.isEmpty { Label("\(c.inAnki.count) in Anki", systemImage: "checkmark.circle.fill").labelStyle(.tight).foregroundStyle(.green) }
-                        if !c.drafts.isEmpty { Label("\(c.drafts.count) to review", systemImage: "pencil.circle").labelStyle(.tight) }
-                        HighlightCounts(counts: c.highlights)
-                    }.font(.caption).foregroundStyle(.secondary)
-                }.padding(.leading, CGFloat(c.depth) * 14).padding(.vertical, 2).tag(c.key)
+            Section {
+                Label("Book Settings", systemImage: "gearshape").padding(.vertical, 2).tag(AppModel.bookSettings)
             }
+            Section { ForEach(book.chapters.filter { !$0.hidden }) { c in
+                ChapterRow(chapter: c).contextMenu { if !c.about, c.notes.isEmpty { Button("Exclude This Section") { model.does("saveBook", book.id, ["exclude": c.key]) } } }
+            } }
         }
         .navigationTitle(book.title)
-        .toolbar { ToolbarItem { Button { rules.toggle() } label: { Label("Rules for This Book", systemImage: "list.bullet.clipboard") }.help("Rules for this book")
-            .popover(isPresented: $rules, arrowEdge: .bottom) {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Rules for this book").font(.headline)
-                    RuleList(rules: book.rules) { model.does("saveRules", book.id, $0) }
-                }.padding(16).frame(width: 360)
-            } } }
         .safeAreaInset(edge: .bottom) {
             if book.waiting > 0 {
                 Label("\(book.waiting == 1 ? "1 passage" : "\(book.waiting) passages") will show in color the next time you open this book in \(book.app). If it’s open now, close the book first.", systemImage: "paintbrush")
                     .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(12).background(.bar)
             }
         }
+    }
+}
+
+private struct ChapterRow: View {
+    var chapter: Chapter
+    private var c: Chapter { chapter }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(c.title).lineLimit(2)
+            HStack(spacing: 8) {
+                if !c.busy.isEmpty { ProgressView().controlSize(.mini) }
+                if !c.inAnki.isEmpty { Label("\(c.inAnki.count) in Anki", systemImage: "checkmark.circle.fill").labelStyle(.tight).foregroundStyle(.green) }
+                if !c.drafts.isEmpty { Label("\(c.drafts.count) to review", systemImage: "pencil.circle").labelStyle(.tight) }
+                HighlightCounts(counts: c.highlights)
+            }.font(.caption).foregroundStyle(.secondary)
+        }.padding(.leading, CGFloat(c.depth) * 14).padding(.vertical, 2).tag(c.key)
     }
 }
 
