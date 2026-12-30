@@ -22,7 +22,7 @@ struct MainView: View {
         .sheet(isPresented: $model.adding) { AddBook() }
         .confirmationDialog("Remove “\(model.removing?.title ?? "")” from Anki Read?", isPresented: Binding(get: { model.removing != nil }, set: { if !$0 { model.removing = nil } }), presenting: model.removing) { b in
             Button("Remove", role: .destructive) { model.does("removeBook", b.id) }
-        } message: { _ in Text("Its drafts and rules are deleted. Notes already in Anki stay there, and the book stays in your reading app.") }
+        } message: { _ in Text("Its drafts and custom prompt are deleted. Notes already in Anki stay there, and the book stays in your reading app.") }
         .alert("Anki Read", isPresented: Binding(get: { model.notice != nil }, set: { if !$0 { model.notice = nil } })) { Button("OK") {} } message: { Text(model.notice ?? "") }
     }
 }

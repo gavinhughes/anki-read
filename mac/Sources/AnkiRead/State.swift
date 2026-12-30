@@ -5,7 +5,7 @@ struct AppState: Decodable, Equatable {
     var settings: Settings, colors: [HighlightColor], ways: [Way], ready: Bool, anki: AnkiInfo, books: [Book]
 
     struct Settings: Decodable, Equatable {
-        var ai: AI, count: Int, deck: String, types: [String], auto: Bool, style: String, highlights: Bool, mark: Bool, markColor: String, rules: [String], prompts: [String: String], defaultPrompts: [String: String]
+        var ai: AI, amount: String, deck: String, types: [String], auto: Bool, style: String, highlights: Bool, mark: Bool, markColor: String, rules: [String], prompts: [String: String], defaultPrompts: [String: String]
         struct AI: Decodable, Equatable { var way: String, model: String, effort: String }
     }
     struct Way: Decodable, Equatable, Identifiable {
@@ -22,16 +22,17 @@ struct AppState: Decodable, Equatable {
 struct HighlightColor: Decodable, Equatable, Identifiable { var id: String, name: String, hex: String, source: String, meaning: String }
 
 struct Book: Decodable, Equatable, Identifiable {
-    var id: String, title: String, author: String, cover: String, app: String, focus: String, count: Int?, rules: [String], waiting: Int, chapters: [Chapter]
-    /// The focus is "story", "facts", or empty until the AI or the person says. The count is this book's own number of notes, if it has one.
+    var id: String, title: String, author: String, cover: String, app: String, focus: String, amount: String, rules: [String], waiting: Int, chapters: [Chapter]
+    /// The focus says which prompt is used: "story" for fiction, "facts" for nonfiction, "custom" for only the rules, or empty until the AI or the person says. The rules are the lines of the book’s custom prompt. The amount says how many notes to suggest for its chapters: "few", "standard" or "many".
     var story: Bool { focus == "story" }
     var inAnki: Int { chapters.reduce(0) { $0 + $1.inAnki.count } }
 }
 
 struct Chapter: Decodable, Equatable, Identifiable {
-    var key: String, title: String, depth: Int, number: Int, minor: Bool, excluded: Bool?, words: Int, deck: String, highlights: [Count], busy: String, problem: String, notes: [Note]
+    var key: String, title: String, depth: Int, number: Int, minor: Bool, excluded: Bool?, words: Int, density: String?, suggested: Int, deck: String, highlights: [Count], busy: String, problem: String, notes: [Note]
     struct Count: Decodable, Equatable { var color: String, count: Int }
     var id: String { key }
+    /// Density is "low", "medium" or "high", or nil before the book has been looked at. Suggested is how many notes it deserves.
     /// Left out of the list. Excluded is nil for a section that's plainly a chapter. One with notes always shows.
     var hidden: Bool { excluded == true && notes.isEmpty }
     /// Not a chapter, but notes about the book itself.

@@ -70,12 +70,11 @@ ${task}`
 const RULE = `"updates" is the number of the rule in readers_rules that already says this, even in other words, or 0. If there is one, "rule" is that rule, reworded only if what they say now adds to it.`
 
 export const tasks = {
-  create: count => `Write ${count} notes: first one for each highlight that must become a note, then the best of the highlights of interest, then the chapter's most important ideas that aren't highlighted: arguments, causes and significance as well as names and dates. Write more than ${count} only if the highlights that must become notes need it. Write fewer only if the chapter has nothing more worth remembering.`,
+  create: count => `Write ${count} ${count === 1 ? 'note' : 'notes'}: first one for each highlight that must become a note, then the best of the highlights of interest, then the chapter's most important ideas that aren't highlighted: arguments, causes and significance as well as names and dates. Write more than ${count} only if the highlights that must become notes need it. Write fewer only if the chapter has nothing more worth remembering.`,
   about: parts => `Write ${parts.length === 1 ? 'one note' : `${parts.length} notes`} about the book itself, not what's in it: one for each of the parts below, with its name in "part". The chapter you're given is only the book's copyright page, if it has one.
 ${parts.map(p => `- "${p}": ${PARTS[p]}`).join('\n')}
 "quote" is "" when the copyright page doesn't say it.`,
-  // For a story, how many is up to the prompt unless the person gives a number.
-  createStory: count => `${count ? `Write ${count} notes, even if the instructions above call for another number` : 'Write only as many notes as the instructions above call for in this chapter'}: first one for each highlight that must become a note, then what matters most, starting from the highlights of interest where they fit the instructions above. Write more only if the highlights that must become notes need it.${count ? ' Write fewer only if the chapter has nothing more worth remembering.' : ''}`,
+  createStory: count => `Write ${count} ${count === 1 ? 'note' : 'notes'}, even if the instructions above call for another number: first one for each highlight that must become a note, then what matters most, starting from the highlights of interest where they fit the instructions above. Write more only if the highlights that must become notes need it. Write fewer only if the chapter has nothing more worth remembering.`,
   revise: `The reader has looked at your drafts and says what they think. Do what they ask to the drafts that are listed.
 - "drop" lists the numbers of drafts to take away. "notes" lists new and rewritten notes. In "replaces" give the number of the draft a note takes the place of, or 0. A draft you replace needn't be in "drop".
 - When you take away a draft because of a kind of note they don't want, put a different note in its place, unless they want fewer.

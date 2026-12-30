@@ -3,20 +3,21 @@ import { EventEmitter } from 'node:events'
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import { cardCount } from './anki.mjs'
+import { AMOUNTS, level, suggest, weigh } from './amount.mjs'
 import { accept, COVER, messages, PARTS, schemas, sortOut, tasks, truths } from './cards.mjs'
 import { ABOUT, Epub } from './epub.mjs'
 import { PROMPTS } from './prompt.mjs'
 
 export const DEFAULTS = {
   ai: { way: '', model: '', effort: 'medium' },
-  count: 20,                                       // notes, not cards; when a book is read for its story the AI decides
+  amount: 'standard',                              // how many notes to suggest for a chapter: 'few', 'standard' or 'many'
   deck: '{app}::{book}::{number} {chapter}',
   types: null,                                     // names of card types, or null for the ones used most in the last year
   style: '',                                       // the deck whose notes show the AI the person's style, '' for all of them, 'none' for no notes
   prompts: { facts: '', story: '' },               // how to write notes, in the person's words, or '' for the usual ones
   highlights: true,
   colors: {},                                      // what each color means: 'must', 'interest', 'done' or 'ignore'
-  mark: false, markColor: 'violet',                // color passages in the reading app once they're in Anki
+  mark: true, markColor: 'violet',                // color passages in the reading app once they're in Anki
   rules: [],
   lessons: [],                                     // what the person said about single notes: { rule, said, before, after }
 }
@@ -30,7 +31,9 @@ const follow = (lessons = [], old, now) => lessons.flatMap(l => {
   return now.length === old.length ? [{ ...l, rule: now[old.indexOf(l.rule)] }] : []
 })
 const aboutTheBook = () => ({ key: ABOUT, title: 'About the Book', depth: 0, number: 0, minor: false, words: 0, notes: [], rejected: [] })
-const tidyRules = l => [...new Set(l.map(r => String(r).replace(/\s+/g, ' ').trim()).filter(Boolean))]
+const tidy = r => String(r).replace(/\s+/g, ' ').trim()
+const lines = l => { const all = l.map(tidy); while (all.at(-1) === '') all.pop(); return all }      // as they were typed
+const tidyRules = l => [...new Set(l.map(tidy).filter(Boolean))]
 
 export class Engine extends EventEmitter {
   /** openPage: shows a web address in the person's browser. */
@@ -65,7 +68,7 @@ export class Engine extends EventEmitter {
       ways: this.ai.ways(), ready: this.aiReady(),
       anki: { profile: this.profile, types: this.known.types.map(t => ({ name: t.name, used: t.used, fields: t.fields, cloze: t.cloze })), decks: this.known.decks },
       books: [...this.books.values()].sort((a, b) => a.title.localeCompare(b.title)).map(b => ({
-        id: b.id, title: b.title, author: b.author, cover: b.cover, app: this.source(b).name, focus: b.focus || '', count: b.count, rules: b.rules, waiting: this.unmarked(b).length,
+        id: b.id, title: b.title, author: b.author, cover: b.cover, app: this.source(b).name, focus: b.focus || '', amount: this.amount(b), rules: b.rules, waiting: this.unmarked(b).length,
         chapters: b.chapters.map(c => this.viewChapter(b, c)),
       })),
     }
@@ -74,14 +77,15 @@ export class Engine extends EventEmitter {
     const at = `${book.id} ${c.key}`, types = this.known.types, seen = this.seen.get(book.id)?.get(c.key) || []
     const colors = [...new Set(seen.map(h => h.color))].map(color => ({ color, count: seen.filter(h => h.color === color).length }))
     return {
-      key: c.key, title: c.title, depth: c.depth, number: c.number, minor: c.minor, words: c.words, deck: this.deck(book, c), highlights: colors,
+      key: c.key, title: c.title, depth: c.depth, number: c.number, minor: c.minor, words: c.words, density: c.density === undefined ? undefined : level(c.density), suggested: this.suggested(book, c), deck: this.deck(book, c), highlights: colors,
       excluded: this.excluded(book)[c.key],
       busy: this.jobs.get(at) || '', problem: this.problems.get(at) || '',
       notes: c.notes.map(n => ({ ...n, cards: cardCount(types.find(t => t.name === n.type), n.fields), busy: this.correcting.has(n.id), learned: this.learned.get(n.id) })),
     }
   }
   aiReady() { const { way, model } = this.settings.ai; return this.ai.ways().some(w => w.id === way && w.ready && w.models.some(m => m.id === model)) }
-  prompt(focus) { return this.settings.prompts[focus] || PROMPTS[focus] }
+  /** What's sent for a book whose focus this is. For 'custom' it's nothing: the book's own prompt goes with the rules, as it does for every book. */
+  prompt(focus) { return this.settings.prompts[focus] || PROMPTS[focus] || '' }
   // The color that says "it's in Anki" always means that.
   meaning(source, color) { return this.settings.mark && color === this.settings.markColor ? 'done' : this.settings.colors[color] || 'interest' }
   chosenTypes() {
@@ -119,13 +123,13 @@ export class Engine extends EventEmitter {
     const s = structuredClone(this.settings)
     if (patch.ai) s.ai = { ...s.ai, ...patch.ai }
     if (patch.ai?.way && !patch.ai.model) s.ai.model = this.ai.ways().find(w => w.id === patch.ai.way)?.models[0]?.id || ''
-    if (patch.count !== undefined) s.count = this.count(patch.count)
+    if (patch.amount) { if (!AMOUNTS[patch.amount]) throw new Error('Unknown amount'); s.amount = patch.amount }
     if (patch.deck !== undefined) { if (!/\{chapter\}/.test(patch.deck)) throw new Error('The deck name needs {chapter}, or every chapter would share one deck.'); s.deck = patch.deck.trim() }
     if (patch.types !== undefined) { if (patch.types && !patch.types.length) throw new Error('Keep at least one card type.'); s.types = patch.types }
     for (const [focus, p] of Object.entries(patch.prompts || {})) { if (!PROMPTS[focus]) throw new Error('Unknown focus'); s.prompts[focus] = p.trim() === PROMPTS[focus] ? '' : p.trim() }
     for (const k of ['style', 'highlights', 'mark', 'markColor']) if (patch[k] !== undefined) s[k] = patch[k]
     if (patch.color) { if (!MEANINGS.includes(patch.color.meaning)) throw new Error('That isn’t something a color can mean.'); s.colors[patch.color.id] = patch.color.meaning }
-    if (patch.rules) { s.rules = tidyRules(patch.rules); s.lessons = follow(s.lessons, this.settings.rules, s.rules) }
+    if (patch.rules) { s.rules = lines(patch.rules); s.lessons = follow(s.lessons, this.settings.rules, s.rules) }
     if (patch.lessons) s.lessons = patch.lessons
     this.settings = s
     this.store.write('settings', s)
@@ -139,7 +143,8 @@ export class Engine extends EventEmitter {
     return { first }
   }
   async signOut(way) { try { await this.ai.signOut(way) } finally { this.changed() } }
-  saveRules(id, rules) { const b = this.book(id), old = b.rules; b.rules = tidyRules(rules); b.lessons = follow(b.lessons, old, b.rules); this.save(b) }
+  /** The book's custom prompt, a line for each rule. What the AI learns about the book is added to it. */
+  saveRules(id, rules) { const b = this.book(id), old = b.rules; b.rules = lines(rules); b.lessons = follow(b.lessons, old, b.rules); this.save(b) }
   count(n) { return Math.min(MAX_NOTES, Math.max(1, Math.round(+n) || 1)) }
 
   // MARK: books
@@ -154,7 +159,7 @@ export class Engine extends EventEmitter {
     if (!found || found.problem) throw new Error(found?.problem || 'That book isn’t there any more.')
     if (this.books.has(id)) return { id }
     const epub = await this.read({ id, source, ref })
-    const chapters = epub.chapters.map(c => ({ key: c.key, title: c.title, depth: c.depth, number: c.number, minor: c.minor, words: epub.chapter(c.key).count, notes: [], rejected: [] }))
+    const chapters = epub.chapters.map(c => ({ key: c.key, title: c.title, depth: c.depth, number: c.number, minor: c.minor, ...weigh(epub.chapter(c.key).text), notes: [], rejected: [] }))
     const book = { id, source, ref, title: found.title, author: found.author, cover: found.cover, rules: [], chapters: [aboutTheBook(), ...chapters.filter(c => c.words)] }
     this.books.set(id, book)
     this.save(book)
@@ -164,11 +169,11 @@ export class Engine extends EventEmitter {
     this.sort(book)
     return { id }
   }
-  /** What a book has of its own. focus: 'story' or 'facts'. count: notes for a new chapter, or null for the usual number. exclude, include: a section to leave out of the list or put back, by key. */
-  saveBook(id, { focus, count, exclude, include }) {
+  /** What a book has of its own. focus: 'story' for the fiction prompt, 'facts' for the nonfiction one, or 'custom' for only the book's own. amount: how many notes to suggest, instead of the usual. exclude, include: a section to leave out of the list or put back, by key. */
+  saveBook(id, { focus, amount, exclude, include }) {
     const b = this.book(id)
-    if (focus) { if (!PROMPTS[focus]) throw new Error('Unknown focus'); b.focus = focus }
-    if (count !== undefined) { if (count) b.count = this.count(count); else delete b.count }
+    if (focus) { if (!PROMPTS[focus] && focus !== 'custom') throw new Error('Unknown focus'); b.focus = focus }
+    if (amount) { if (!AMOUNTS[amount]) throw new Error('Unknown amount'); b.amount = amount }
     if (exclude || include) b.excluded = { ...this.excluded(b), [exclude || include]: !!exclude }
     this.save(b)
   }
@@ -215,7 +220,9 @@ export class Engine extends EventEmitter {
   async look(id) {
     const book = this.book(id)
     this.sort(book)
-    await this.highlights(book)
+    const { epub } = await this.highlights(book), unweighed = book.chapters.filter(c => c.key !== ABOUT && c.density === undefined)      // added before chapters were weighed
+    for (const c of unweighed) Object.assign(c, weigh(epub.chapter(c.key).text))
+    if (unweighed.length) this.store.save(book)
     this.profile = await this.anki.profile()
     const notes = book.chapters.flatMap(c => c.notes).filter(n => n.anki && n.profile === this.profile)
     if (this.profile && notes.length) {
@@ -282,12 +289,19 @@ export class Engine extends EventEmitter {
   }
   keepRules(book, all, rules) { if (all) this.saveSettings({ rules }); else this.saveRules(book.id, rules) }
 
-  /** Writes notes for a chapter, on top of any it has. Without a count it's the usual number. For a story that's 0, which leaves it to the AI. */
+  amount(book) { return book.amount || this.settings.amount }
+  /** How many notes to suggest for a chapter: never fewer than the highlights that must become one. */
+  suggested(book, chapter, focus = book.focus) {
+    const must = this.settings.highlights ? (this.seen.get(book.id)?.get(chapter.key) || []).filter(h => this.meaning(book.source, h.color) === 'must').length : 0
+    return this.count(Math.max(must, suggest(chapter, focus === 'story', this.amount(book))))
+  }
+  /** Writes notes for a chapter, on top of any it has. Without a count it's the number suggested for it. */
   create(id, key, count) {
-    const b = this.book(id), wanted = count ?? b.count ?? 0
-    const number = focus => wanted ? this.count(wanted) : focus === 'story' ? 0 : this.settings.count, n = number(b.focus)
+    const { book: b, chapter: c } = this.chapter(id, key)
+    if (b.focus === 'custom' && !b.rules.length) throw new Error('Write this book’s custom prompt in Book Settings first.')
+    const number = focus => count ? this.count(count) : this.suggested(b, c, focus), n = number(b.focus)
     const task = focus => focus === 'story' ? tasks.createStory(number(focus)) : tasks.create(number(focus))
-    return this.job(id, key, `Writing ${n || 'a few'} ${n === 1 ? 'note' : 'notes'}…`, async (book, chapter) => {
+    return this.job(id, key, `Writing ${n} ${n === 1 ? 'note' : 'notes'}…`, async (book, chapter) => {
       const { data, make } = await this.ask(book, chapter, { task, schema: schemas.create }), notes = data.notes.map(make).filter(Boolean)
       if (!notes.length) throw new Error(data.notes.length ? 'The AI’s notes didn’t fit your card types. Try again.' : 'The AI found nothing more worth remembering in this chapter.')
       chapter.notes.push(...notes)
@@ -401,7 +415,7 @@ export class Engine extends EventEmitter {
   async putCover(book, drafts) {
     const asking = drafts.filter(n => Object.values(n.fields).some(v => v.includes(COVER)))
     if (!asking.length) return
-    if (!fs.existsSync(book.cover)) throw new Error('The picture of this book’s cover isn’t there any more. Leave out the note that uses it.')
+    if (!fs.existsSync(book.cover)) throw new Error('The picture of this book’s cover isn’t there any more. Skip the note that uses it.')
     const picture = await this.anki.picture(`anki-read-${book.id}`, fs.readFileSync(book.cover))
     for (const n of asking) n.fields = Object.fromEntries(Object.entries(n.fields).map(([k, v]) => [k, v.replaceAll(COVER, picture)]))
   }

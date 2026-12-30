@@ -13,7 +13,6 @@ test('a chapter has its own words only: part of a file, or several files', () =>
   assert.equal(chapter('Harbors').text, 'Harbors\nA mole is a stone wall that shelters a harbor.')
   assert.equal(chapter('Lights').text, 'Lights\nPharos was lit about 280 BCE.\nIt stood near Alexandria.\nFresnel’s lens throws a lamp’s light much farther.')
   assert.equal(chapter('Lenses').text, 'Fresnel’s lens throws a lamp’s light much farther.')
-  assert.equal(chapter('Harbors').count, 11)
 })
 test('a passage is found despite typed quotes and formatting, and its address leads back to it', () => {
   const c = chapter('Tides')

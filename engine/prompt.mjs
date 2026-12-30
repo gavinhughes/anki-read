@@ -40,7 +40,7 @@ What to ask about
   story: prompt(`Help the reader remember the gist of the story, not its details.
 
 What to ask about
-- Write only a few notes: the events that change the story, why they happen, and what they lead to. A short or quiet chapter may need only one, and a long, eventful one about five.
+- Choose the events that change the story, why they happen, and what they lead to.
 - Introduce a character, place or invented idea only if the story depends on it.
 - Include a striking moment or line if it's what a reader would want to remember.
 - Skip descriptions, minor characters, and steps along the way.

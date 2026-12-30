@@ -19,6 +19,8 @@ swift build -c release --product AnkiRead
 APP="build/Anki Read.app"; C="$APP/Contents"; E="$C/Resources/engine"
 rm -rf "$APP"; mkdir -p "$C/MacOS" "$C/Helpers" "$E"
 cp "$(swift build -c release --show-bin-path)/AnkiRead" "$C/MacOS/AnkiRead"; strip -S -x "$C/MacOS/AnkiRead"      # without the names of folders on this Mac
+# Swift marks an app as made for the oldest macOS it runs on, and newer ones would then show it in an old style.
+vtool -set-build-version macos 14.0 "$(xcrun --sdk macosx --show-sdk-version)" -replace -output "$C/MacOS/AnkiRead" "$C/MacOS/AnkiRead" 2>/dev/null
 tar -xzf "build/cache/$N.tar.gz" -C build/cache "$N/bin/node" "$N/LICENSE"
 cp "build/cache/$N/bin/node" "$C/Helpers/node"; cp "build/cache/$N/LICENSE" "$C/Resources/Node license.txt"; cp ../LICENSE "$C/Resources/"
 cp ../main.mjs ../package.json ../package-lock.json "$E/"; cp -R ../engine "$E/"
@@ -27,7 +29,7 @@ cp -R ../node_modules "$E/"; [ ! -L "$E/node_modules/own-ai" ] || { echo "Run: n
 
 # The icon, from the project's SVG.
 I=build/AppIcon.iconset; rm -rf "$I"; mkdir -p "$I"
-qlmanage -t -s 1024 -o build ../assets/icon.svg >/dev/null 2>&1
+sips -s format png -z 1024 1024 ../assets/icon.svg --out build/icon.svg.png >/dev/null
 for s in 16 32 128 256 512; do
   sips -z $s $s build/icon.svg.png --out "$I/icon_${s}x$s.png" >/dev/null
   sips -z $((s * 2)) $((s * 2)) build/icon.svg.png --out "$I/icon_${s}x$s@2x.png" >/dev/null
@@ -40,7 +42,7 @@ cat > "$C/Info.plist" <<P
 <plist version="1.0"><dict>
 <key>CFBundleIdentifier</key><string>io.github.gavinhughes.anki-read</string><key>CFBundleName</key><string>Anki Read</string>
 <key>CFBundleExecutable</key><string>AnkiRead</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleIconFile</key><string>AppIcon</string>
-<key>CFBundleShortVersionString</key><string>0.2.0</string><key>CFBundleVersion</key><string>2</string>
+<key>CFBundleShortVersionString</key><string>0.2.1</string><key>CFBundleVersion</key><string>3</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string><key>LSApplicationCategoryType</key><string>public.app-category.education</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>

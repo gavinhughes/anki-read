@@ -6,12 +6,13 @@ A Mac app that turns the chapters you read into [Anki](https://apps.ankiweb.net)
 
 - **Your card types.** It uses the note types you already have and learns your style from notes you've written.
 - **Your highlights.** Say what each color means: always make a note, of interest, already in Anki, or ignore. Or turn highlights off.
-- **Your say.** Edit a draft, leave it out, delete it, rewrite it as another card type, or ask for more. Notes already in Anki open there with one click. Tell the AI what to change ("nothing in Latin") and it remembers, for this book or for every book.
+- **Your say.** Edit a draft, skip it, delete it, rewrite it as another card type, or ask for more. Notes already in Anki open there with one click. Tell the AI what to change ("nothing in Latin") and it remembers, for this book or for every book.
 - **Backed by the book.** Each note shows the passage it comes from.
-- **For the story or for the facts.** For a novel you get a few notes on the gist of each chapter, and any that offer a real fact say whether the AI can confirm it. For other books you get facts, ideas and causes. The AI picks which, and leaves out sections like the index. You can change both.
+- **As many notes as the chapter deserves.** It suggests a number for each chapter from its length and its information density: how many different names, numbers and specialized words it has for its length. Choose few, standard or many for every book or for one, and change the number in any chapter.
+- **Fiction and nonfiction.** For fiction you get a few notes on the gist of each chapter, and any that offer a real fact say whether the AI can confirm it. For nonfiction you get facts, ideas and causes. The AI picks which, and leaves out sections like the index. You can change both, and give any book a custom prompt of its own.
 - **The book itself.** Notes on who wrote it, when it was first published, and its cover.
 - **Good cards by default.** The prompts follow well-known advice for writing Anki cards. You can read and change them in Settings.
-- **Progress you can see.** If you like, passages change color in your book once they're in Anki.
+- **Progress you can see.** Passages turn purple in your book once they're in Anki. Pick another color, or turn it off.
 - **The AI you already have.** Your ChatGPT, Claude or Google plan, or an OpenRouter key.
 
 Each chapter gets a deck of its own, `Readest::Book::01 Chapter` unless you change it.
@@ -47,11 +48,11 @@ No plan is used until you choose it. When a plan reaches its limit the app stops
 
 ## Your data
 
-The AI you choose is sent the prompt, the chapter, your highlights in it, your rules, notes you've corrected, and some of your Anki notes as examples of your style. Settings > Cards limits those examples to one deck, or to none. When you add a book, the AI is sent its title, author and list of sections, to tell whether you'd read it for the story or for facts and which sections to leave out. Nothing is sent anywhere else.
+The AI you choose is sent the prompt, the book's custom prompt, the chapter, your highlights in it, your rules, notes you've corrected, and some of your Anki notes as examples of your style. Settings > Cards limits those examples to one deck, or to none. When you add a book, the AI is sent its title, author and list of sections, to tell whether it's fiction and which sections to leave out. Nothing is sent anywhere else.
 
 Drafts and settings are in `~/Library/Application Support/Anki Read`. So is your ChatGPT sign-in, in a file only you can read; signing out in Settings ends it. An OpenRouter key is kept in the Mac's Keychain.
 
-Coloring passages is off until you turn it on. It changes Readest's own file for that book, and shows the next time you open the book. If the book is open, close it first; Readest itself can stay open. The app keeps copies of the file from before the last 10 changes in `Readest backups`, next to the drafts.
+Coloring passages is on, in purple, until you change it under Settings > Highlights. It changes Readest's own file for that book, and shows the next time you open the book. If the book is open, close it first; Readest itself can stay open. The app keeps copies of the file from before the last 10 changes in `Readest backups`, next to the drafts.
 
 ## Build it
 
@@ -76,6 +77,7 @@ The app in `mac/` is only the screens. It runs the engine, `main.mjs`, with the 
 
 | File | What it does |
 |---|---|
+| `engine/amount.mjs` | How many notes to suggest for a chapter |
 | `engine/engine.mjs` | Books, drafts, rules and settings |
 | `engine/cards.mjs` | What the AI is asked, and what's accepted from it |
 | `engine/prompt.mjs` | The default prompts: how notes should be written |

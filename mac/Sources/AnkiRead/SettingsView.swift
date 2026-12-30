@@ -9,8 +9,8 @@ struct SettingsView: View {
                 CardsTab(state: s).tabItem { Label("Cards", systemImage: "rectangle.on.rectangle") }
                 PromptTab(settings: s.settings).tabItem { Label("Prompt", systemImage: "text.alignleft") }
                 HighlightsTab(state: s).tabItem { Label("Highlights", systemImage: "highlighter") }
-                Form { Section { RuleList(rules: s.settings.rules) { model.save(["rules": $0]) } } footer: { Text("The AI follows these in every book. A book can have rules of its own too. A rule that came from a note you corrected also keeps that note as an example, until you remove the rule.") } }
-                    .formStyle(.grouped).tabItem { Label("Rules", systemImage: "list.bullet.clipboard") }
+                RulesTab(rules: s.settings.rules)
+                    .tabItem { Label("Rules", systemImage: "list.bullet.clipboard") }
             }.frame(width: 560, height: 520)
         } else { ProgressView().frame(width: 560, height: 520) }
     }
@@ -38,7 +38,7 @@ private struct AITab: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(note)
                     if let way, !way.ready, let g = way.guide.flatMap(URL.init(string:)) { Link("How to set it up", destination: g) }
-                }
+                }.footer()
             }
             if let gpt = state.ways.first(where: { $0.id == "chatgpt" }), way == nil || way?.id == "chatgpt" { ChatGPT(way: gpt) }
             if way == nil || way?.id == "openrouter" { Section("OpenRouter key") {
@@ -51,7 +51,7 @@ private struct AITab: View {
                 }
             } }
             Section("What the AI is sent") {
-                Text("The prompt, the chapter, your highlights in it, your rules, notes you’ve corrected, and some of your own Anki notes as examples of your style. You can choose which notes under Cards. When you add a book, its title, author and list of sections, to tell whether you’d read it for the story or for facts, and what to leave out.").foregroundStyle(.secondary)
+                Text("The prompt, the book’s custom prompt, the chapter, your highlights in it, your rules, notes you’ve corrected, and some of your own Anki notes as examples of your style. You can choose which notes under Cards. When you add a book, its title, author and list of sections, to tell whether it’s fiction, and what to leave out.").foregroundStyle(.secondary)
             }
         }.formStyle(.grouped)
     }
@@ -89,7 +89,7 @@ private struct ChatGPT: View {
                     if model.signingIn { Spacer(); ProgressView().controlSize(.small); Text("Finish in your browser").foregroundStyle(.secondary) }
                 }
             }
-        } header: { Text("Use your ChatGPT plan") } footer: { Text("Notes are written with the usage included in your ChatGPT plan. In ChatGPT’s settings you can limit how much this app uses, and whether it may use credits after that.") }
+        } header: { Text("Use your ChatGPT plan") } footer: { Text("Notes are written with the usage included in your ChatGPT plan. In ChatGPT’s settings you can limit how much this app uses, and whether it may use credits after that.").footer() }
     }
 }
 
@@ -99,10 +99,10 @@ private struct CardsTab: View {
     @State private var deck = ""
     var body: some View {
         Form {
+            AmountSection(amount: state.settings.amount) { model.save(["amount": $0]) }
             Section {
-                Stepper(value: Binding(get: { state.settings.count }, set: { model.save(["count": $0]) }), in: 5...100, step: 5) { LabeledContent("Notes for a new chapter", value: "\(state.settings.count)") }
                 TextField("Deck", text: $deck).onSubmit { model.save(["deck": deck]) }
-            } footer: { Text("For a story the AI writes only a few, going by the prompt. A book can have its own number, in its settings. Press Return to save the deck. {app}, {book}, {author}, {number} and {chapter} are filled in, and :: starts a deck inside another.") }
+            } footer: { Text("Press Return to save the deck. {app}, {book}, {author}, {number} and {chapter} are filled in, and :: starts a deck inside another.").footer() }
             Section {
                 Picker("Learn my style from", selection: Binding(get: { state.settings.style }, set: { model.save(["style": $0]) })) {
                     Text("All my notes").tag(""); Text("Nothing").tag("none"); Divider()
@@ -117,43 +117,76 @@ private struct CardsTab: View {
                         Text(t.name); Text(t.fields.joined(separator: ", ")).lineLimit(1)
                     }
                 } }
-            } header: { Text("Card types") } footer: { if state.settings.auto { Text("The ones you’ve used most in the last year: \(state.settings.types.joined(separator: ", ")).") } }
+            } header: { Text("Card types") } footer: { if state.settings.auto { Text("The ones you’ve used most in the last year: \(state.settings.types.joined(separator: ", ")).").footer() } }
         }.formStyle(.grouped).onAppear { deck = state.settings.deck }
     }
 }
 
-/// The instructions that go with every request for notes, for a story and for facts.
+extension View {
+    /// Under a section of settings: in line with the words in it, and from the left. Before macOS 26 neither happens by itself.
+    @ViewBuilder func footer() -> some View {
+        let it = font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+        if #available(macOS 26, *) { it } else { it.padding(.leading, 10) }
+    }
+}
+
+/// How many notes to suggest, and what the suggestion goes by. For every book, or for one.
+struct AmountSection: View {
+    var amount: String, save: (String) -> Void
+    var body: some View {
+        Section {
+            Picker("Card generation preference", selection: Binding(get: { amount }, set: save)) { Text("Few").tag("few"); Text("Standard").tag("standard"); Text("Many").tag("many") }.pickerStyle(.radioGroup)
+        } footer: { Text("You’re suggested a number of notes for each chapter, from its length and its information density: how many different names, numbers and specialized words it has for its length. A short chapter with little information gets a few, and a long, dense one gets many. Fiction gets fewer. Few halves the suggestion, Many doubles it, and you can change the number in each chapter.").footer() }
+    }
+}
+
+/// The instructions that go with every request for notes, for fiction and for nonfiction.
 private struct PromptTab: View {
     var settings: AppState.Settings
+    @Environment(AppModel.self) private var model
     @State private var focus = AppModel.shared.book?.story == true ? "story" : "facts"
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Picker("Make notes about", selection: $focus) { Text("The story").tag("story"); Text("Facts and ideas").tag("facts") }.pickerStyle(.segmented).labelsHidden().fixedSize().frame(maxWidth: .infinity)
-            Text("The AI gets these instructions every time it writes or changes a note, in books you read for \(focus == "story" ? "the story" : "facts and ideas"). Your rules are added to them, and win if the two disagree.").foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            PromptEditor(focus: focus, saved: settings.prompts[focus] ?? "", usual: settings.defaultPrompts[focus] ?? "").id(focus)
+            Picker("Prompt", selection: $focus) { Text("Fiction Prompt").tag("story"); Text("Nonfiction Prompt").tag("facts") }.pickerStyle(.segmented).labelsHidden().fixedSize().frame(maxWidth: .infinity)
+            Text("The AI gets these instructions every time it writes or changes a note for a \(focus == "story" ? "fiction" : "nonfiction") book. Your rules are added to them, and win if the two disagree.").foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            PromptEditor(saved: settings.prompts[focus] ?? "", usual: settings.defaultPrompts[focus] ?? "") { model.save(["prompts": [focus: $0]]) }.id(focus)
         }.padding(20)
     }
 }
-private struct PromptEditor: View {
-    var focus: String, saved: String, usual: String
-    @Environment(AppModel.self) private var model
+/// A place to write a prompt, which can be put back to the usual one if there is one.
+struct PromptEditor: View {
+    var saved: String, usual: String? = nil, save: (String) -> Void
     @State private var text: String?
+    @State private var unsaved = false
     @State private var restoring = false
     private var shown: String { text ?? saved }
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            TextEditor(text: Binding(get: { shown }, set: { text = $0 })).font(.body).padding(6).background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6)).overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.separator) }.accessibilityLabel("Prompt")
+            TextEditor(text: Binding(get: { shown }, set: { change($0) })).font(.body).padding(6).background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6)).overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.separator) }.accessibilityLabel("Prompt")
             HStack {
                 Text("Changes are saved as you type.").foregroundStyle(.secondary)
                 Spacer()
-                Button("Restore Default") { restoring = true }.disabled(shown == usual)
+                if usual != nil { Button("Restore Default") { restoring = true }.disabled(shown == usual) }
             }
         }
-            .task(id: text) { if (try? await Task.sleep(for: .seconds(0.5))) != nil { save() } }
-            .onDisappear { save(); text = nil }
-            .confirmationDialog("Restore the default prompt?", isPresented: $restoring) { Button("Restore", role: .destructive) { text = usual } } message: { Text("Your changes to it will be lost. Your rules stay.") }
+            .task(id: text) { if (try? await Task.sleep(for: .seconds(0.5))) != nil { keep() } }
+            .onDisappear { keep(); text = nil }
+            .confirmationDialog("Restore the default prompt?", isPresented: $restoring) { Button("Restore", role: .destructive) { if let usual { change(usual) } } } message: { Text("Your changes to it will be lost. Your rules stay.").footer() }
     }
-    private func save() { if let text, text != saved { model.save(["prompts": [focus: text]]) } }
+    private func change(_ new: String) { if new != shown { text = new; unsaved = true } }
+    private func keep() { if let text, unsaved { unsaved = false; save(text) } }
+}
+
+/// Instructions for every book, one on each line.
+private struct RulesTab: View {
+    var rules: [String]
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("The AI follows these in every book. Put each rule on its own line, such as: Keep answers under ten words. What you tell the AI to remember for every book is added here. If that was about one note, the note is kept as an example until you remove the rule.").foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            PromptEditor(saved: rules.joined(separator: "\n")) { model.save(["rules": $0.components(separatedBy: "\n")]) }
+        }.padding(20)
+    }
 }
 
 private struct HighlightsTab: View {
@@ -164,7 +197,7 @@ private struct HighlightsTab: View {
         Form {
             Section {
                 Toggle("Use my highlights", isOn: Binding(get: { state.settings.highlights }, set: { model.save(["highlights": $0]) }))
-            } footer: { Text("When this is off, the AI picks what matters most in the chapter by itself.") }
+            } footer: { Text("When this is off, the AI picks what matters most in the chapter by itself.").footer() }
             if state.settings.highlights {
                 Section("What each color means") {
                     ForEach(colors) { c in
@@ -178,37 +211,7 @@ private struct HighlightsTab: View {
             Section {
                 Toggle("Color passages once they’re in Anki", isOn: Binding(get: { state.settings.mark }, set: { model.save(["mark": $0]) }))
                 if state.settings.mark { Picker("Color", selection: Binding(get: { state.settings.markColor }, set: { model.save(["markColor": $0]) })) { ForEach(colors) { Text($0.name).tag($0.id) } } }
-            } footer: { Text("Shows in your book what you’ve committed to memory. A highlight that became a note changes color, and other passages get a new highlight. It shows the next time you open the book.") }
+            } footer: { Text("Shows in your book what you’ve committed to memory. A highlight that became a note changes color, and other passages get a new highlight. It shows the next time you open the book.").footer() }
         }.formStyle(.grouped)
-    }
-}
-
-/// Instructions the AI keeps following. Each can be reworded or removed.
-struct RuleList: View {
-    var rules: [String], save: ([String]) -> Void
-    @State private var new = ""
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if rules.isEmpty { Text("None yet. What you tell the AI about its notes is added here.").foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
-            ForEach(Array(rules.enumerated()), id: \.element) { i, r in
-                Rule(text: r, change: { t in var l = rules; l[i] = t; save(l) }, remove: { save(rules.filter { $0 != r }) })
-            }
-            HStack {
-                TextField("Add a rule", text: $new, prompt: Text("Add a rule, such as: Keep answers under ten words")).labelsHidden().textFieldStyle(.roundedBorder).onSubmit(add)
-                Button("Add", action: add).disabled(new.trimmingCharacters(in: .whitespaces).isEmpty)
-            }
-        }
-    }
-    private func add() { guard !new.trimmingCharacters(in: .whitespaces).isEmpty else { return }; save(rules + [new]); new = "" }
-
-    private struct Rule: View {
-        var text: String, change: (String) -> Void, remove: () -> Void
-        @State private var typed: String?
-        var body: some View {
-            HStack(alignment: .firstTextBaseline) {
-                TextField("Rule", text: Binding(get: { typed ?? text }, set: { typed = $0 }), axis: .vertical).labelsHidden().textFieldStyle(.roundedBorder).onSubmit { if let typed, typed != text { change(typed) }; typed = nil }
-                Button(action: remove) { Image(systemName: "trash") }.buttonStyle(.borderless).help("Remove this rule").accessibilityLabel("Remove rule")
-            }
-        }
     }
 }

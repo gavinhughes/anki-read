@@ -15,7 +15,8 @@ struct ChapterPage: View {
                 if !chapter.problem.isEmpty { Banner(symbol: "exclamationmark.triangle", text: chapter.problem) }
                 if model.state?.ready == false { Banner(symbol: "sparkles", text: "Choose the AI that writes your notes.") { SettingsLink { Text("Settings…") } } }
                 AnkiBanner()
-                if chapter.notes.isEmpty { start } else { drafts; imported }
+                if chapter.about { AboutControl(book: book, chapter: chapter); drafts; imported }
+                else if chapter.notes.isEmpty { start } else { drafts; imported }
             }.padding(24).frame(maxWidth: 780, alignment: .leading).frame(maxWidth: .infinity)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { if !chapter.drafts.isEmpty { FeedbackBar(book: book, chapter: chapter) } }
@@ -26,24 +27,27 @@ struct ChapterPage: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(chapter.title).font(.title2.weight(.semibold)).textSelection(.enabled)
-            HStack(spacing: 12) {
-                if !chapter.about { Text("\(chapter.words) words") }
-                if !chapter.highlights.isEmpty { HighlightCounts(counts: chapter.highlights) }
-                Label(chapter.deck, systemImage: "tray").labelStyle(.tight).lineLimit(1).truncationMode(.middle).help("The deck these notes go to: \(chapter.deck)")
+            Group {
+                if !chapter.about { HStack(spacing: 12) {
+                    Text("\(chapter.words) words")
+                    if let d = chapter.density { Text("\(d.capitalized) information density").help("How many different names, numbers and specialized words it has for its length") }
+                } }
+                HStack(spacing: 12) {
+                    if !chapter.highlights.isEmpty { HighlightCounts(counts: chapter.highlights).fixedSize() }
+                    Label(chapter.deck, systemImage: "tray").labelStyle(.tight).lineLimit(1).truncationMode(.middle).help("The deck these notes go to: \(chapter.deck)")
+                }
             }.font(.callout).foregroundStyle(.secondary)
         }
     }
     @ViewBuilder private var start: some View {
         VStack(spacing: 14) {
-            if busy { Working(text: chapter.busy) } else {
-                if chapter.about { AboutControl(book: book, chapter: chapter) } else { CreateControl(book: book, chapter: chapter, first: true) }
-            }
+            if busy { Working(text: chapter.busy) } else { CreateControl(book: book, chapter: chapter, first: true) }
         }.frame(maxWidth: .infinity).padding(.vertical, 60)
     }
     private var send: some View {
-        Button { model.does("import", book.id, chapter.key) } label: { Text("Add \(chapter.toSend.count) to Anki").padding(.horizontal, 4) }
-            .buttonStyle(.borderedProminent).disabled(chapter.working || chapter.toSend.isEmpty || editing != nil)
-            .help("Adds the drafts you haven’t left out to \(chapter.deck)")
+        Button { model.does("import", book.id, chapter.key) } label: { Text("Add \(chapter.toSend.count) \(chapter.toSend.count == 1 ? "Note" : "Notes") to Anki").padding(.horizontal, 4) }
+            .modifier(Prominent()).disabled(chapter.working || chapter.toSend.isEmpty || editing != nil)
+            .help("Adds the drafts you haven’t skipped to \(chapter.deck)")
     }
 
     @ViewBuilder private var drafts: some View {
@@ -55,7 +59,7 @@ struct ChapterPage: View {
             }
             VStack(spacing: 10) { ForEach(chapter.drafts) { n in NoteCard(book: book, chapter: chapter, note: n, editing: $editing) } }
         }
-        if busy { Working(text: chapter.busy) } else if chapter.about { AboutControl(book: book, chapter: chapter) } else { CreateControl(book: book, chapter: chapter, first: false) }
+        if !chapter.about { if busy { Working(text: chapter.busy) } else { CreateControl(book: book, chapter: chapter, first: false) } }
     }
     @ViewBuilder private var imported: some View {
         if !chapter.inAnki.isEmpty {
@@ -67,6 +71,17 @@ struct ChapterPage: View {
                     Text("\(chapter.inAnki.count) notes. Edit them in Anki; changes show here.").foregroundStyle(.secondary)
                 }
             }
+        }
+    }
+}
+
+/// A blue button in the toolbar. Before macOS 26 a toolbar shows a prominent button like any other.
+private struct Prominent: ViewModifier {
+    func body(content: Content) -> some View { if #available(macOS 26, *) { content.buttonStyle(.borderedProminent) } else { content.buttonStyle(Blue()) } }
+    private struct Blue: ButtonStyle {
+        @Environment(\.isEnabled) private var enabled
+        func makeBody(configuration c: Configuration) -> some View {
+            c.label.foregroundStyle(.white).padding(.horizontal, 6).padding(.vertical, 5).background(Color.accentColor.opacity(!enabled ? 0.4 : c.isPressed ? 0.8 : 1), in: RoundedRectangle(cornerRadius: 6))
         }
     }
 }
@@ -105,52 +120,55 @@ private struct CreateControl: View {
     var book: Book, chapter: Chapter, first: Bool
     @Environment(AppModel.self) private var model
     @State private var count: Int?
-    /// Zero is a few: as many as the AI thinks a chapter of a story needs.
-    private var few: Bool { first && book.story }
-    private var usual: Int { first ? book.count ?? (few ? 0 : model.state?.settings.count ?? 20) : book.story ? 3 : 10 }
-    private var picked: Int? { count == 0 && !few ? nil : count }
+    private var usual: Int { first ? chapter.suggested : (chapter.suggested + 1) / 2 }
+    private var length: String { chapter.words < 3000 ? "short" : chapter.words < 9000 ? "medium-length" : "long" }
     var body: some View {
-        let n = picked ?? usual
+        let n = count ?? usual
         HStack(spacing: 12) {
-            Stepper(value: Binding(get: { n }, set: { count = $0 }), in: (few ? 0 : 1)...100, step: book.story || n < 10 || n == 10 && first ? 1 : 5) {
+            Stepper(value: Binding(get: { n }, set: { count = $0 }), in: 1...100) {
                 HStack(spacing: 6) {
-                    if n == 0 { Text("A few") } else { TextField("Notes", value: Binding(get: { n }, set: { count = min(100, max(1, $0)) }), format: .number).labelsHidden().textFieldStyle(.roundedBorder).multilineTextAlignment(.trailing).frame(width: 46) }
-                    Text(first ? "notes" : "more notes")
+                    TextField("Notes", value: Binding(get: { n }, set: { count = min(100, max(1, $0)) }), format: .number).labelsHidden().textFieldStyle(.roundedBorder).multilineTextAlignment(.trailing).frame(width: 46)
+                    Text((first ? "" : "more ") + (n == 1 ? "note" : "notes"))
                 }
-            }.fixedSize().help(few ? "The AI decides how many, by what happens in the chapter. Use the arrows to choose a number." : "")
-            if first { button(n).buttonStyle(.borderedProminent).controlSize(.large) } else { button(n) }
+            }.fixedSize()
+            if first { button.buttonStyle(.borderedProminent).controlSize(.large) } else { button }
         }
+        if first, let d = chapter.density { Text("Suggested: \(chapter.suggested), for a \(length) chapter with \(d) information density").font(.callout).foregroundStyle(.secondary) }
         if model.state?.ready == true, model.state?.settings.ai.way == "chatgpt" {
             HStack(spacing: 4) { Text("Using ChatGPT plan."); Link("Manage usage", destination: chatGPTUsage) }.font(.caption).foregroundStyle(.secondary)
         }
     }
-    private func button(_ n: Int) -> some View {
-        Button(first ? "Create" : "Write More") { model.does("create", book.id, chapter.key, picked ?? (first ? NSNull() : usual) as Any) }.disabled(model.state?.ready != true || chapter.working)
+    private var button: some View {
+        Button(first ? "Create" : "Write More") { model.does("create", book.id, chapter.key, count ?? (first ? NSNull() : usual) as Any) }.disabled(model.state?.ready != true || chapter.working)
     }
 }
 
-/// What to make notes about on the page about the book itself. What there's a note for already isn't offered again.
+/// What to make cards for on the page about the book itself. What has them is checked and can't be changed, until they're deleted here or in Anki.
 private struct AboutControl: View {
     var book: Book, chapter: Chapter
     @Environment(AppModel.self) private var model
-    @State private var off: Set<String> = []
-    private var parts: [String] { ["cover", "authors", "date"].filter { p in !chapter.notes.contains { $0.part == p } && (p != "cover" || FileManager.default.fileExists(atPath: book.cover)) } }
-    private var chosen: [String] { parts.filter { !off.contains($0) } }
+    @State private var picked: Set<String>
+    init(book: Book, chapter: Chapter) { self.book = book; self.chapter = chapter; _picked = State(initialValue: chapter.notes.isEmpty ? ["cover", "authors", "date"] : []) }
+    private var made: Set<String> { Set(chapter.notes.filter { $0.gone != true }.compactMap(\.part)) }
+    private var parts: [String] { ["cover", "authors", "date"].filter { $0 != "cover" || made.contains($0) || FileManager.default.fileExists(atPath: book.cover) } }
+    private var chosen: [String] { parts.filter { picked.contains($0) && !made.contains($0) } }
     var body: some View {
-        if !parts.isEmpty {
-            VStack(alignment: .leading, spacing: 14) {
-                ForEach(parts, id: \.self) { p in
-                    Toggle(isOn: Binding(get: { !off.contains(p) }, set: { if $0 { off.remove(p) } else { off.insert(p) } })) {
-                        switch p {
-                        case "cover": HStack(spacing: 12) { Text("Book cover"); Cover(path: book.cover, height: 110) }
-                        case "authors": Text("Authors")
-                        default: Text("Publication date")
-                        }
-                    }.toggleStyle(.checkbox)
-                }
-                Button("Create") { model.does("createAbout", book.id, chosen) }.buttonStyle(.borderedProminent).controlSize(.large).disabled(model.state?.ready != true || chapter.working || chosen.isEmpty)
-            }.frame(maxWidth: .infinity, alignment: .leading)
-        }
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Create cards for").font(.headline)
+            ForEach(parts, id: \.self) { p in
+                Toggle(isOn: Binding(get: { made.contains(p) || picked.contains(p) }, set: { if $0 { picked.insert(p) } else { picked.remove(p) } })) {
+                    switch p {
+                    case "cover": HStack(spacing: 12) { Text("Book cover"); Cover(path: book.cover, height: 110) }
+                    case "authors": Text("Authors")
+                    default: Text("Publication date")
+                    }
+                }.toggleStyle(.checkbox).disabled(made.contains(p) || !chapter.busy.isEmpty)
+            }
+            HStack(spacing: 12) {
+                Button("Create Cards") { model.does("createAbout", book.id, chosen) }.buttonStyle(.borderedProminent).controlSize(.large).disabled(model.state?.ready != true || chapter.working || chosen.isEmpty)
+                if !chapter.busy.isEmpty { Working(text: chapter.busy) }
+            }
+        }.onChange(of: made) { _, now in picked.subtract(now) }      // so one that's deleted later starts out unchecked
     }
 }
 
@@ -263,7 +281,7 @@ struct NoteCard: View {
             }
             if draft, editing != note.id {
                 Button { fields = note.fields.mapValues(FieldText.forEditing); editing = note.id } label: { Label("Edit", systemImage: "pencil") }.help("Change the words yourself").disabled(note.out || note.busy || !chapter.busy.isEmpty)
-                Button { model.does("leaveOut", book.id, chapter.key, note.id, !note.out) } label: { note.out ? Label("Put Back", systemImage: "arrow.uturn.backward") : Label("Leave Out", systemImage: "minus.circle") }.help(note.out ? "Put it back" : "Keep it here, but don’t add it to Anki").disabled(note.busy || !chapter.busy.isEmpty)
+                Button { model.does("leaveOut", book.id, chapter.key, note.id, !note.out) } label: { note.out ? Label("Put Back", systemImage: "arrow.uturn.backward") : Label("Skip", systemImage: "minus.circle") }.help(note.out ? "Put it back" : "Don’t add this note to Anki. You can put it back until you add the others.").disabled(note.busy || !chapter.busy.isEmpty)
                 Button { deleting = true } label: { Label("Delete", systemImage: "trash") }.help("Delete this note").disabled(note.busy || !chapter.busy.isEmpty)
             }
         }.fixedSize()

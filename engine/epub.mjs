@@ -88,7 +88,7 @@ export class Epub {
   }
   findImprint() {
     const n = this.sections.findIndex((_, n) => { const t = this.doc(n).body?.textContent || ''; return t.length < 8000 && /©|\bcopyright\b|\ball rights reserved\b|\bfirst published\b/i.test(t) })
-    return n < 0 ? { text: '', count: 0, find: () => null, at: () => null } : new Words(this, { section: n, fragment: '', end: this.sections[n + 1] ? { section: n + 1, fragment: '' } : null })
+    return n < 0 ? { text: '', find: () => null, at: () => null } : new Words(this, { section: n, fragment: '', end: this.sections[n + 1] ? { section: n + 1, fragment: '' } : null })
   }
 }
 
@@ -105,7 +105,6 @@ class Words {
     }
     this.text = this.text.trimEnd()
     this.search = plain(this.text).replace(/\s/g, ' ')
-    this.count = this.text.split(/\s+/).filter(Boolean).length
   }
   read(root, section, start, stop) {
     let on = !start, off = false

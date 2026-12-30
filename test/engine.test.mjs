@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { Anki, cardCount } from '../engine/anki.mjs'
+import { level, suggest, weigh } from '../engine/amount.mjs'
 import { clean } from '../engine/cards.mjs'
 import { Engine } from '../engine/engine.mjs'
 import { PROMPTS } from '../engine/prompt.mjs'
@@ -69,17 +70,34 @@ test('the AI is asked once what a book is read for, and the person has the last 
   const { e, r, ai, id, tides, told } = await setup(t), focus = () => e.view().books[0].focus; await e.look(id); assert.deepEqual([focus(), ai.sorted], ['facts', 1])
   e.saveBook(id, { focus: 'story' }); await e.look(id); assert.deepEqual([focus(), ai.sorted], ['story', 1]); assert.throws(() => e.saveBook(id, { focus: 'poem' }), /Unknown/)
   e.removeBook(id); ai.focus = Object.assign(new Error('No connection'), { kind: 'offline' }); await e.addBook('readest', 'abc'); await e.look(id); assert.equal(focus(), '')
-  ai.focus = 'story'; ai.answers.push({ notes: [MOON] }); await e.create(id, tides); assert.equal(focus(), 'story', 'found out before writing'); assert.match(told(), /only as many notes as the instructions above call for/)
+  ai.focus = 'story'; ai.answers.push({ notes: [MOON] }); await e.create(id, tides); assert.equal(focus(), 'story', 'found out before writing'); assert.match(told(), /Write 1 note, even if/)
 })
-test('a story gets a few notes that say what’s a fact; facts get the usual number and aren’t asked about', async t => {
-  const { e, ai, id, tides, view, told } = await setup(t, { count: 12 }), truths = () => view().notes.map(n => n.truth), schema = () => JSON.stringify(ai.asked.at(-1).schema)
-  ai.answers.push({ notes: [] }); const usual = e.create(id, tides); assert.equal(view().busy, 'Writing 12 notes…'); await usual; assert.match(told(), /Write 12 notes: /); assert.doesNotMatch(told() + schema(), /truth/)
-  e.saveBook(id, { focus: 'story' }); ai.answers.push({ notes: [{ ...MOON, truth: 'confirmed' }, { ...STAND, truth: 'story' }] }); const few = e.create(id, tides); assert.equal(view().busy, 'Writing a few notes…'); await few
-  assert.match(told(), /only as many notes/); assert.match(told(), /"truth" is/); assert.match(schema(), /truth/); const [moon, stand] = view().notes
+test('notes on a story say what’s a fact, and others aren’t asked about it', async t => {
+  const { e, ai, id, tides, view, told } = await setup(t), truths = () => view().notes.map(n => n.truth), schema = () => JSON.stringify(ai.asked.at(-1).schema)
+  ai.answers.push({ notes: [] }); const twelve = e.create(id, tides, 12); assert.equal(view().busy, 'Writing 12 notes…'); await twelve; assert.match(told(), /Write 12 notes: /); assert.doesNotMatch(told() + schema(), /truth/)
+  e.saveBook(id, { focus: 'story' }); ai.answers.push({ notes: [{ ...MOON, truth: 'confirmed' }, { ...STAND, truth: 'story' }] }); await e.create(id, tides, 2)
+  assert.match(told(), /Write 2 notes, even if/); assert.match(told(), /"truth" is/); assert.match(schema(), /truth/); const [moon, stand] = view().notes
   e.edit(id, tides, moon.id, { ...moon.fields, Extra: '' }); assert.deepEqual(truths(), ['confirmed', 'story'], 'nothing changed'); e.edit(id, tides, moon.id, { ...moon.fields, Back: 'The sun' }); assert.deepEqual(truths(), [undefined, 'story'], 'the AI said that about its own words')
   ai.answers.push({ notes: [note('Basic', { Front: 'Slack water?', Back: 'Stand' }, 'x', 0, { truth: 'unsure' })] }); await e.convert(id, tides, stand.id, 'Basic'); assert.deepEqual(truths(), [undefined, 'unsure'])
-  ai.answers.push({ notes: [] }); await e.create(id, tides, 7); assert.match(told(), /Write 7 notes, even if/)
-  e.saveBook(id, { count: 3 }); ai.answers.push({ notes: [] }); await e.create(id, tides); assert.match(told(), /Write 3 notes/, 'the book’s own number'); ai.answers.push({ notes: [] }); await e.create(id, tides, 0); assert.match(told(), /only as many notes/, 'chosen this time'); e.saveBook(id, { count: null }); assert.equal(e.view().books[0].count, undefined)
+})
+test('a custom prompt is added to the usual one, or used by itself', async t => {
+  const { e, ai, id, tides, view, told, asked } = await setup(t), lines = () => e.view().books[0].rules, text = ['Ships', '', '- Only ask about  ships.', '']
+  e.saveRules(id, text); assert.deepEqual(lines(), ['Ships', '', '- Only ask about ships.'], 'as it was typed'); ai.answers.push({ notes: [] }); await e.create(id, tides, 1); assert.ok(told().includes(PROMPTS.facts)); assert.match(asked(), /<readers_rules>\n1\. Ships\n2\. - Only ask about ships\.\n<\/readers_rules>/)
+  e.saveBook(id, { focus: 'custom' }); await e.look(id); assert.equal(e.view().books[0].focus, 'custom'); ai.answers.push({ notes: [MOON] }); await e.create(id, tides)
+  for (const p of Object.values(PROMPTS)) assert.ok(!told().includes(p)); assert.doesNotMatch(told(), /undefined|"truth" is/); assert.match(asked(), /Only ask about ships/)
+  ai.answers.push({ rule: 'No dates.', updates: 0, notes: [MOON] }); await e.correct(id, tides, view().notes[0].id, 'x', 'book'); assert.deepEqual(lines(), ['Ships', '', '- Only ask about ships.', 'No dates.'], 'what it learns is added')
+  e.saveRules(id, [' ']); assert.deepEqual(lines(), []); assert.throws(() => e.create(id, tides), /custom prompt/)
+})
+test('how many notes to suggest goes by the length and density of the chapter, the kind of book, and what the person prefers', async t => {
+  const plain = weigh('they went on and on and it was so '.repeat(1000)), dense = weigh('In 1066 Harold met William near Hastings, whose commanders expected reinforcements. '.repeat(700)); assert.deepEqual([plain.words, level(plain.density)], [9000, 'low'])
+  assert.deepEqual(weigh('We met Ann. Then Ann left for Rome in 1998.'), { words: 10, density: 300 }, 'Ann, Rome and 1998, but not We or Then'); assert.deepEqual(weigh(''), { words: 0, density: 0 }); assert.ok(weigh('月亮把海水拉成两个隆起。').words > 4, 'without spaces too')
+  assert.ok(dense.density > 0); const at = (words, density, story = false, amount = 'standard') => suggest({ words, density }, story, amount)
+  assert.deepEqual([at(600, 100), at(8000, 100), at(8000, 150), at(8000, 200), at(16000, 150)], [2, 11, 15, 20, 24]); assert.deepEqual([at(8000, 150, false, 'few'), at(8000, 150, false, 'many'), at(8000, 150, true), at(50, 100, true, 'few'), at(90000, 250)], [8, 30, 4, 1, 50])
+  const { e, ai, id, tides, view, told, make } = await setup(t), c = e.book(id).chapters.find(c => c.key === tides), book = () => e.view().books[0]; assert.equal(view().density, 'low')
+  c.words = 8000; c.density = 150; assert.deepEqual([view().suggested, view().density, book().amount], [15, 'medium', 'standard']); ai.answers.push({ notes: [] }); const wrote = e.create(id, tides); assert.equal(view().busy, 'Writing 15 notes…'); await wrote; assert.match(told(), /Write 15 notes: /)
+  e.saveSettings({ amount: 'many' }); assert.equal(view().suggested, 30); e.saveBook(id, { amount: 'few' }); assert.deepEqual([view().suggested, book().amount, e.view().settings.amount], [8, 'few', 'many']); assert.throws(() => e.saveBook(id, { amount: 'x' }), /Unknown/); assert.throws(() => e.saveSettings({ amount: 'x' }), /Unknown/)
+  e.saveBook(id, { focus: 'story' }); assert.equal(view().suggested, 2); c.words = 100; assert.equal(view().suggested, 1); for (const h of ['blue', 'yellow']) e.saveSettings({ color: { id: h, meaning: 'must' } }); await e.look(id); assert.equal(view().suggested, 2, 'one for each highlight that must become a note'); e.saveSettings({ highlights: false }); assert.equal(view().suggested, 1)
+  delete c.density; c.words = 1; e.save(e.book(id)); const again = make(); assert.equal(again.view().books[0].chapters.find(c => c.key === tides).density, undefined); await again.look(id); const now = again.book(id).chapters.find(c => c.key === tides); assert.ok(now.words > 20 && now.density > 0, 'books added before this are weighed when they’re opened')
 })
 test('the book itself gets notes on the parts asked for, with its cover', async t => {
   const { e, r, a, ai, id, view, told, asked, key } = await setup(t), about = key('About the Book'), page = () => view('About the Book'); assert.equal(e.view().books[0].chapters[0].key, about); assert.throws(() => e.createAbout(id, ['x']), /Choose/)

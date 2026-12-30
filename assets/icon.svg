@@ -1,4 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="14" fill="#059669"/>
-  <text x="32" y="32" dy="0.35em" text-anchor="middle" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="26" font-weight="600" fill="#ffffff">AR</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect x="2" y="2" width="508" height="508" rx="113" fill="#fff" stroke="#dfe3e1" stroke-width="4"/>
+  <path d="M52 262l404-22 6 118-404 22z" fill="#a78bfa"/>
+  <path d="M91.0 414.9V391.0L108.3 387.8Q116.7 385.9 121.4 381.3Q126.1 376.6 130.8 363.3L224.4 97.1H290.0L384.1 364.3Q388.7 377.0 392.5 381.6Q396.2 386.1 405.6 388.0L421.0 391.0V414.9H275.9V391.0L296.4 388.2Q305.1 387.0 307.1 381.7Q309.0 376.4 305.5 365.2L289.7 315.1H182.3L166.3 363.5Q162.9 373.7 164.4 380.2Q165.9 386.8 177.9 388.5L198.7 391.5V414.9ZM191.7 287.7H281.5L238.5 151.4H237.1Z" fill="#06382b"/>
 </svg>

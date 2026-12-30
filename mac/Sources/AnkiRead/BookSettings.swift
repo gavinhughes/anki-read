@@ -4,8 +4,7 @@ import SwiftUI
 struct BookSettings: View {
     var book: Book
     @Environment(AppModel.self) private var model
-    private var usual: String { book.story ? "A few, as the AI decides" : "\(model.state?.settings.count ?? 20)" }
-    private var excludable: [Chapter] { book.chapters.filter { $0.excluded != nil && $0.notes.isEmpty } }
+    private var excluded: [Chapter] { book.chapters.filter(\.hidden) }
     var body: some View {
         Form {
             Section {
@@ -15,18 +14,27 @@ struct BookSettings: View {
                 }
             }
             Section {
-                Picker("Make notes about", selection: Binding(get: { book.focus }, set: { save(["focus": $0]) })) { Text("The story").tag("story"); Text("Facts and ideas").tag("facts") }.pickerStyle(.radioGroup)
-                Picker("Notes for a new chapter", selection: Binding(get: { book.count == nil }, set: { save(["count": $0 ? NSNull() : model.state?.settings.count ?? 20 as Any]) })) { Text(usual).tag(true); Text("Another number").tag(false) }
-                if let n = book.count { Stepper(value: Binding(get: { n }, set: { save(["count": $0]) }), in: 1...100) { LabeledContent("Number of notes", value: "\(n)") } }
-            } footer: { Text(book.focus.isEmpty ? "The AI chooses the story or facts when it first sees the book. You can change it." : book.story ? "The gist of each chapter. If a note offers a real-world fact, it says whether the AI can confirm it." : "What the book teaches: its facts, ideas and causes.") }
-            Section { RuleList(rules: book.rules) { model.does("saveRules", book.id, $0) } } header: { Text("Rules for this book") } footer: { Text("The AI follows these as well as your rules for every book.") }
-            if !excludable.isEmpty {
+                Picker("Use prompt for", selection: Binding(get: { book.focus }, set: { save(["focus": $0]) })) { Text("Fiction").tag("story"); Text("Nonfiction").tag("facts"); Text("Custom only").tag("custom") }.pickerStyle(.radioGroup)
+            } footer: { Text(about).footer() }
+            Section("Custom prompt") { PromptEditor(saved: book.rules.joined(separator: "\n")) { model.does("saveRules", book.id, $0.components(separatedBy: "\n")) }.frame(height: 170) }
+            AmountSection(amount: book.amount) { save(["amount": $0]) }
+            if !excluded.isEmpty {
                 Section("Excluded sections") {
-                    ForEach(excludable) { c in Toggle(c.title, isOn: Binding(get: { c.excluded == true }, set: { save([$0 ? "exclude" : "include": c.key]) })).toggleStyle(.checkbox) }
+                    ForEach(excluded) { c in
+                        LabeledContent(c.title) { Button { save(["include": c.key]) } label: { Image(systemName: "xmark") }.buttonStyle(.borderless).help("Remove from this list, and show it with the chapters").accessibilityLabel("Stop excluding \(c.title)") }
+                    }
                 }
             }
             Section { Button("Remove Book…", role: .destructive) { model.removing = book } }
         }.formStyle(.grouped).navigationTitle("Book Settings")
+    }
+    private var about: String {
+        switch book.focus {
+        case "story": "Notes on the gist of each chapter. If a note offers a real-world fact, it says whether the AI can confirm it."
+        case "facts": "Notes on what the book teaches: its facts, ideas and causes."
+        case "custom": "The AI goes by the custom prompt below and your rules for every book."
+        default: "The AI chooses fiction or nonfiction when it first sees the book. You can change it."
+        }
     }
     private func save(_ patch: [String: Any]) { model.does("saveBook", book.id, patch) }
 }
