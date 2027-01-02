@@ -45,16 +45,22 @@ const TYPES = {
 /** An AnkiConnect with a few card types and one old note of each. */
 export async function anki() {
   const notes = new Map(Object.entries(TYPES).filter(([, t]) => t.used).map(([type, t], i) => [i + 1, { type, deck: 'Old', fields: Object.fromEntries(t.fields.map(f => [f, `<div>old ${f}</div>`])) }]))
-  const decks = new Set(['Old']), state = { notes, decks, profile: 'Me', url: '', media: {} }
+  const decks = new Map([['Old', 1]]), deckOf = c => notes.get(Math.floor(c / 10)), state = { notes, decks, profile: 'Me', url: '', media: {}, next: 1,
+    /** Renames a deck, with those in it. */
+    rename: (from, to) => { for (const [name, id] of [...decks]) if (name === from || name.startsWith(from + '::')) { const now = to + name.slice(from.length); decks.delete(name); decks.set(now, id); for (const n of notes.values()) if (n.deck === name) n.deck = now } } }
   const DO = {
-    getActiveProfile: () => state.profile, version: () => 6, modelNames: () => Object.keys(TYPES), deckNames: () => [...decks], createDeck: p => { decks.add(p.deck); return 1 },
+    getActiveProfile: () => state.profile, version: () => 6, modelNames: () => Object.keys(TYPES), deckNamesAndIds: () => Object.fromEntries(decks), createDeck: p => { if (!decks.has(p.deck)) decks.set(p.deck, 1000 + state.next++); return decks.get(p.deck) },
+    getDecks: p => { const l = {}; for (const c of p.cards) (l[deckOf(c).deck] ||= []).push(c); return l }, findCards: () => [...notes].filter(([, n]) => n.filtered).map(([id]) => id * 10),
     modelFieldNames: p => TYPES[p.modelName].fields, modelTemplates: p => Object.fromEntries(TYPES[p.modelName].cards.map(([Front, Back], i) => [`Card ${i + 1}`, { Front, Back }])),
     findNotes: p => { const type = p.query.match(/"note:([^"]+)"/)[1]; return /added:365/.test(p.query) ? Array(TYPES[type].used).fill(1) : [...notes].filter(([, n]) => n.type === type).map(([id]) => id) },
     storeMediaFile: p => { state.media[p.filename] = p.data; return p.filename },
-    guiBrowse: p => { state.browsed = p.query; return [77] }, guiSelectNote: p => { state.selected = p.note; return true },
-    notesInfo: p => p.notes.map(id => { const n = notes.get(id); return n ? { noteId: id, modelName: n.type, fields: Object.fromEntries(Object.entries(n.fields).map(([k, value], order) => [k, { value, order }])) } : {} }),
-    canAddNotes: p => p.notes.map(n => ![...notes.values()].some(o => o.deck === n.deckName && Object.values(o.fields)[0] === Object.values(n.fields)[0])),
-    addNotes: p => p.notes.map(n => { const id = 100 + notes.size; notes.set(id, { type: n.modelName, deck: n.deckName, fields: n.fields, tags: n.tags }); return id }),
+    guiBrowse: p => { state.browsed = p.query; return [77] }, guiSelectedNotes: () => state.showing || [], guiSelectNote: p => { state.selected = p.note; return true },
+    notesInfo: p => p.notes.map(id => { const n = notes.get(id); return n ? { noteId: id, cards: [id * 10], modelName: n.type, tags: n.tags, fields: Object.fromEntries(Object.entries(n.fields).map(([k, value], order) => [k, { value, order }])) } : {} }),
+    canAddNotes: p => p.notes.map(n => ![...notes.values()].some(o => o.type === n.modelName && o.deck === n.deckName && Object.values(o.fields)[0] === Object.values(n.fields)[0])),
+    addNotes: p => p.notes.map(n => { const id = Math.max(100, ...notes.keys()) + 1; notes.set(id, { type: n.modelName, deck: n.deckName, fields: n.fields, tags: n.tags }); return id }),
+    deleteNotes: p => { p.notes.forEach(id => notes.delete(id)); return null },
+    updateNoteModel: p => { const { id, modelName, fields, tags } = p.note; Object.assign(notes.get(id), { type: modelName, fields, tags }); return null },
+    updateNoteFields: p => { Object.assign(notes.get(p.note.id).fields, p.note.fields); return null },
     multi: p => p.actions.map(a => ({ result: DO[a.action](a.params), error: null })),
   }
   const server = http.createServer(async (q, r) => {

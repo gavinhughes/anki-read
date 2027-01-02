@@ -23,6 +23,8 @@ cp "$(swift build -c release --show-bin-path)/AnkiRead" "$C/MacOS/AnkiRead"; str
 vtool -set-build-version macos 14.0 "$(xcrun --sdk macosx --show-sdk-version)" -replace -output "$C/MacOS/AnkiRead" "$C/MacOS/AnkiRead" 2>/dev/null
 tar -xzf "build/cache/$N.tar.gz" -C build/cache "$N/bin/node" "$N/LICENSE"
 cp "build/cache/$N/bin/node" "$C/Helpers/node"; cp "build/cache/$N/LICENSE" "$C/Resources/Node license.txt"; cp ../LICENSE "$C/Resources/"
+(cd ../addon && zip -qX "$OLDPWD/$C/Resources/Anki Read.ankiaddon" __init__.py manifest.json)
+cp ../addon/manifest.json "$C/Resources/addon.json"      # says which version it is
 cp ../main.mjs ../package.json ../package-lock.json "$E/"; cp -R ../engine "$E/"
 # --install-links copies own-ai in, instead of linking to its folder on this Mac.
 cp -R ../node_modules "$E/"; [ ! -L "$E/node_modules/own-ai" ] || { echo "Run: npm install --install-links"; exit 1; }
@@ -42,9 +44,10 @@ cat > "$C/Info.plist" <<P
 <plist version="1.0"><dict>
 <key>CFBundleIdentifier</key><string>io.github.gavinhughes.anki-read</string><key>CFBundleName</key><string>Anki Read</string>
 <key>CFBundleExecutable</key><string>AnkiRead</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleIconFile</key><string>AppIcon</string>
-<key>CFBundleShortVersionString</key><string>0.2.1</string><key>CFBundleVersion</key><string>3</string>
+<key>CFBundleShortVersionString</key><string>0.2.2</string><key>CFBundleVersion</key><string>4</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string><key>LSApplicationCategoryType</key><string>public.app-category.education</string>
 <key>NSHighResolutionCapable</key><true/>
+<key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>A note in Anki Read</string><key>CFBundleURLSchemes</key><array><string>anki-read</string></array></dict></array>
 </dict></plist>
 P
 cat > build/node.entitlements <<P

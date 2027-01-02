@@ -3,6 +3,7 @@
 # Signed without a name, so macOS asks people to approve it once. A Developer ID and notarization would end that.
 set -eu
 cd "$(dirname "$0")"
+node --test ../test/site.test.mjs      # the website is brought up to date with every release
 SIGN=- ./build.sh
 D=build/dmg; rm -rf "$D" build/Anki-Read.dmg; mkdir "$D"
 cp -R "build/Anki Read.app" "$D/"; ln -s /Applications "$D/Applications"

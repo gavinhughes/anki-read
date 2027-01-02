@@ -17,8 +17,10 @@ const noteSchema = (types, truth, more = {}) => strict({
 })
 export const schemas = {
   create: (types, truth) => strict({ notes: list(noteSchema(types, truth)) }),
-  revise: (types, truth) => strict({ rule: STRING, updates: NUMBER, drop: list(NUMBER), notes: list(noteSchema(types, truth, { replaces: NUMBER })) }),
-  correct: (types, truth) => strict({ rule: STRING, updates: NUMBER, notes: list(noteSchema(types, truth)) }),
+  revise: (types, truth) => strict({ rule: STRING, updates: NUMBER, conflict: STRING, drop: list(NUMBER), notes: list(noteSchema(types, truth, { replaces: NUMBER })) }),
+  suggested: files => (types, truth) => strict({ notes: list(noteSchema(types, truth, files ? { attachment: NUMBER } : {})) }),
+  correct: (types, truth) => strict({ rule: STRING, updates: NUMBER, conflict: STRING, notes: list(noteSchema(types, truth)) }),
+  fix: (types, truth) => strict({ rule: STRING, updates: NUMBER, conflict: STRING, type: { type: 'string', enum: types.map(t => t.name) }, fields: list(strict({ name: STRING, value: STRING })), notes: list(noteSchema(types, truth)) }),
   convert: (types, truth) => strict({ notes: list(noteSchema(types, truth)) }),
   about: (types, truth) => strict({ notes: list(noteSchema(types, truth, { part: { type: 'string', enum: Object.keys(PARTS) } })) }),
   sort: strict({ focus: { type: 'string', enum: ['story', 'facts'] }, exclude: list(NUMBER) }),
@@ -45,7 +47,7 @@ export const truths = {
 - ${COVER} in a note stands for the picture of the book's cover. Leave it as it is.`,
 }
 
-function system(types, truth, prompt, task) {
+function system(types, truth, prompt, task, files, changed) {
   return `You write Anki notes for the reader of a book.
 
 Use only the reader's own note types, with exactly these field names:
@@ -58,19 +60,35 @@ Always:
 - Don't ask the same thing twice, or anything the reader already has or has turned down.
 - In fields use plain text, with only <i>, <b>, <u>, <sub>, <sup> and <br> where they help.
 
-The reader's rules come before everything above. Their corrections show drafts they weren't happy with, what they said, and what it became: write the way they wanted, whatever the subject.
+What the reader wrote themselves comes before what you've learned from their comments. When instructions disagree, follow the first of these:
+1. reader_says, for the drafts it's about, and the reader's instruction on a highlight, for the notes from it. Follow it even if it asks for something other than a plain note of the passage.
+2. this_books_prompt, which the reader wrote for this book.
+3. readers_rules, which the reader wrote for every book${changed ? ', and then the instructions above, which the reader wrote too' : ''}.
+4. learned_for_this_book, and then learned_for_every_book: what you took from their earlier comments. The comments are in readers_comments, with the draft and what it became if it was about one draft. Write the way they wanted, whatever the subject.${changed ? '' : `
+5. The instructions above.`}
 
-For each note:${truth}
+For each note:${truth}${files ? pictures : ''}
 - "highlight" is the number of the highlight it comes from, or 0.
 - "quote" is the passage of the chapter that supports it, copied exactly, letter for letter, from one paragraph and at most 60 words. The reader sees that passage marked in the book, so choose all of what the note covers and nothing else.
 
 ${task}`
 }
 
-const RULE = `"updates" is the number of the rule in readers_rules that already says this, even in other words, or 0. If there is one, "rule" is that rule, reworded only if what they say now adds to it.`
+const RULE = `"rule" is also "" if this_books_prompt or readers_rules already says it.
+- "updates" is the number of the one you've learned that already says this, even in other words, or 0. If there is one, "rule" is that one, reworded only if what they say now adds to it. One in the reader's own wording can't be updated: "rule" is then only what's new, or "".
+- "conflict" is the line the reader wrote themselves that "rule" goes against, copied exactly from this_books_prompt, readers_rules, or the instructions above if the reader wrote those. It's "" if there is none.`
+
+const LESSON = `"rule" is what to learn from this for every note you write from now on, as one short instruction that makes sense by itself, such as "Never answer with a list; make a note for each item." Look past this draft's subject to the kind of note they do or don't want. Use "" only if what they say is just about this one fact, such as a wrong date. ${RULE}`
 
 export const tasks = {
   create: count => `Write ${count} ${count === 1 ? 'note' : 'notes'}: first one for each highlight that must become a note, then the best of the highlights of interest, then the chapter's most important ideas that aren't highlighted: arguments, causes and significance as well as names and dates. Write more than ${count} only if the highlights that must become notes need it. Write fewer only if the chapter has nothing more worth remembering.`,
+  added: count => `The reader has gone back to this chapter and highlighted more. Write ${count === 1 ? 'one note, for the highlight listed' : `${count} notes, one for each highlight listed`}, and nothing else, even if the instructions above call for another number. Write two for a highlight only if it holds two facts that both matter, or its instruction asks for more.`,
+  suggested: files => `The reader says in reader_says${files ? ', or shows in what’s attached,' : ''} what else they want notes about from this chapter. Write notes for that and nothing else, even if the instructions above call for another number: no notes for other highlights or ideas.
+- Each line is usually an idea of its own. It can be a topic, a question, a fact, or a note they've drafted themselves. Write one note for each idea, and more only if they ask for more or it holds several facts that all matter.
+- They want these, so write them even if they seem minor, or something like them was turned down before. Leave out only what they already have.
+- If the chapter doesn't say it, answer from what you know if you're sure of it, with "quote" as "". If you're not sure, don't write that one.${files ? `
+- What they say is usually about what's attached. If they say nothing about an attachment, make notes of what matters most in it: one to three, or more only if it holds a lot. What it shows counts as said by the chapter.
+- "attachment" is the number of the attachment a note comes from, or 0. If it comes from one, "quote" is "".` : ''}`,
   about: parts => `Write ${parts.length === 1 ? 'one note' : `${parts.length} notes`} about the book itself, not what's in it: one for each of the parts below, with its name in "part". The chapter you're given is only the book's copyright page, if it has one.
 ${parts.map(p => `- "${p}": ${PARTS[p]}`).join('\n')}
 "quote" is "" when the copyright page doesn't say it.`,
@@ -82,31 +100,50 @@ ${parts.map(p => `- "${p}": ${PARTS[p]}`).join('\n')}
 - "rule" is what to remember for next time, as one short instruction that makes sense by itself, such as "Don't make notes of Latin phrases with their translation." Leave out praise and anything about one particular draft. Use "" if nothing is left. ${RULE}`,
   correct: `The reader has looked at the one draft listed and says what's wrong with it. Do what they ask.
 - "notes" is what the draft becomes: usually one note, or several if it has to be split. Keep its highlight, and give each note its own quote. Give the draft back as it is if they only say what's good about it, and nothing at all if they don't want it.
-- "rule" is what to learn from this for every note you write from now on, as one short instruction that makes sense by itself, such as "Never answer with a list; make a note for each item." Look past this draft's subject to the kind of note they do or don't want. Use "" only if what they say is just about this one fact, such as a wrong date. ${RULE}`,
+- ${LESSON}`,
+  fix: `The first draft listed is a note the reader is already learning in Anki. Any others are what you split off from it, which isn't in Anki yet. They say what's wrong with it. Change only what they ask for.
+- "fields" lists the fields that change, each with all of its new text. Leave out the ones that stay as they are, and give "" for one that should be empty. It's an empty list if nothing should change.
+- "type" is its type, which stays the same unless they ask for another or what they want needs one. It's still that note, so never use "notes" for it. If the type changes, "fields" lists every field of the new one.
+- In a cloze type, what's still hidden keeps its number.
+- "[media 1]" in a field stands for a picture or a sound. Keep it where it is, unless they ask for something else.
+- "notes" is for a note that has to be split: whatever no longer fits in it, as new notes, each with its own quote. They take the place of any other drafts listed, so give those again if they should stay. Otherwise it's an empty list.
+- ${LESSON}`,
   convert: type => `Rewrite the one draft listed as a "${type}" note about the same fact. Keep its highlight and quote. Answer with only that note.`,
 }
+
+/** Stands for a picture the reader attached: by its file in a draft, and by its number for the AI. */
+export const PICTURE = /\[picture:([\w-]+\.jpg)\]/g
+const pictures = `
+- "[picture 1]" in a field shows attachment 1 there. Use it only for a question that can't be asked without seeing the picture, such as "What does this map show?". Put it with the question, or with the answer if it would give the answer away. If the answer is written in the picture, ask in words, without it. Otherwise say in words what the picture shows. Only a picture can be shown, not a PDF. Keep one that's already in a draft.`
 
 const words = f => Object.entries(f).map(([k, v]) => `${k}: ${v}`).join(' | ')
 const brief = n => `[${n.type}] ${words(n.fields)}`
 const section = (title, body) => body ? `<${title}>\n${body}\n</${title}>` : ''
 
 /** Everything the AI gets for a request, as its two messages. */
-export function messages({ task, truth, prompt, types, examples, rules, lessons, book, chapter, text, highlights, have, rejected, drafts, feedback }) {
-  return [
-    { role: 'system', content: system(types, truth, prompt, task) },
+export function messages({ task, truth, prompt, changed, types, examples, own, rules, learned, book, chapter, text, highlights, have, rejected, drafts, feedback, files = [] }) {
+  const said = [
+    { role: 'system', content: system(types, truth, prompt, task, files.length, changed) },
     { role: 'user', content: [
-      section('readers_rules', rules.map((r, i) => `${i + 1}. ${r}`).join('\n')),
-      section('readers_corrections', lessons.map(l => `Draft: ${brief(l.before)}\nThe reader said: ${l.said}\nIt became: ${l.after.map(brief).join(' and ') || 'nothing; they didn’t want it'}`).join('\n\n')),
+      section('this_books_prompt', own.join('\n')),
+      section('readers_rules', rules.join('\n')),
+      ...[['learned_for_this_book', true], ['learned_for_every_book', false]].map(([title, here]) => section(title, learned.flatMap((l, i) => l.here === here ? [`${i + 1}. ${l.rule}${l.edited ? ' (the reader’s own wording)' : ''}`] : []).join('\n'))),
+      section('readers_comments', learned.flatMap((l, i) => l.from.map(f => `${f.before ? `Draft: ${brief(f.before)}\n` : ''}The reader said: ${f.said}\n${f.after ? `It became: ${f.after.map(brief).join(' and ') || 'nothing; they didn’t want it'}\n` : ''}You learned: ${i + 1}`)).join('\n\n')),
       section('readers_own_notes', examples.map(brief).join('\n')),
       `Book: ${book.title}${book.author ? `, by ${book.author}` : ''}\nChapter: ${chapter}`,
       section('chapter', text),
-      section('highlights', highlights.map(h => `${h.number}. (${MEANING[h.meaning]}) ${h.text.replace(/\s+/g, ' ')}${h.note ? ` [reader’s note: ${h.note}]` : ''}`).join('\n')),
+      section('highlights', highlights.map(h => `${h.number}. (${MEANING[h.meaning]}) ${h.text.replace(/\s+/g, ' ')}${h.note ? ` [reader’s note: ${h.note}]` : ''}${h.asked ? ` [reader’s instruction: ${h.asked}]` : ''}`).join('\n')),
       section('already_have', have.map(n => `- ${words(n.fields)}`).join('\n')),
       section('turned_down', rejected.map(n => `- ${words(n.fields)}`).join('\n')),
       section('drafts', (drafts || []).map(d => `${d.number}. [${d.type}] ${words(d.fields)} | highlight ${d.highlight} | quote: ${d.quote}`).join('\n')),
       section('reader_says', feedback),
-    ].filter(Boolean).join('\n\n') },
+    ].filter(Boolean).join('\n\n').replace(PICTURE, (_, f) => `[picture ${files.findIndex(a => a.file === f) + 1 || 'not attached'}]`) },
   ]
+  // What's attached comes after the words, each with its number: { file, name, data }.
+  if (files.length) said[1].content = [{ type: 'text', text: said[1].content }, ...files.flatMap(({ file, name, data }, i) => file.endsWith('.pdf')
+    ? [{ type: 'text', text: `Attachment ${i + 1}, a PDF called ${name}:` }, { type: 'file', file: { filename: name, file_data: `data:application/pdf;base64,${data}` } }]
+    : [{ type: 'text', text: `Attachment ${i + 1}, a picture:` }, { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${data}` } }])]
+  return said
 }
 /** Asks what's worth remembering from a book, and which of its sections aren't worth making notes from. */
 export const sortOut = (book, sections) => [

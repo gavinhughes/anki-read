@@ -2,6 +2,9 @@ import SwiftUI
 
 struct MainView: View {
     @Environment(AppModel.self) private var model
+    @AppStorage("suggesting") private var suggesting = true
+    /// The list of chapters is as wide as you left it.
+    @AppStorage("listWidth") private var listWidth = 290.0
     var body: some View {
         @Bindable var model = model
         Group {
@@ -10,20 +13,53 @@ struct MainView: View {
             } else if let state = model.state {
                 NavigationSplitView {
                     BookList(books: state.books).navigationSplitViewColumnWidth(min: 190, ideal: 230)
-                } content: {
-                    Group { if let b = model.book { ChapterList(book: b) } else { Color.clear } }.navigationSplitViewColumnWidth(min: 240, ideal: 290)
                 } detail: {
-                    if let b = model.book, let c = model.chapter { ChapterPage(book: b, chapter: c).id(b.id + c.key) }
-                    else if let b = model.book { BookSettings(book: b).id(b.id) }
-                    else { Welcome() }
+                    // Both are under one title bar, and the line between them starts below it.
+                    Group {
+                        if let b = model.book {
+                            VStack(spacing: 0) {
+                                Divider()
+                                GeometryReader { space in
+                                    HStack(spacing: 0) {
+                                        ChapterList(book: b).frame(width: max(Edge.least, min(listWidth, space.size.width - Edge.page - 1)))
+                                        Edge(width: $listWidth)
+                                        Group { if let c = model.chapter { ChapterPage(book: b, chapter: c).id(b.id + c.key) } else { BookSettings(book: b).id(b.id) } }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                                    }
+                                }.frame(minWidth: Edge.least + Edge.page + 1)
+                            }
+                        } else { Welcome() }
+                    }.navigationTitle(model.book?.title ?? "Anki Read")
+                }
+                .inspector(isPresented: Binding(get: { suggesting && model.chapter?.about == false }, set: { if model.chapter?.about == false { suggesting = $0 } })) {
+                    Group { if let b = model.book, let c = model.chapter { SuggestionsPane(book: b, chapter: c).id(b.id + c.key) } }
+                        .inspectorColumnWidth(min: 220, ideal: 260, max: 400)
+                        .toolbar { if model.chapter?.about == false { Spacer(); Button { suggesting.toggle() } label: { Label(suggesting ? "Hide Suggestions" : "Show Suggestions", systemImage: "sidebar.right") }.help(suggesting ? "Hide suggestions (⌃⌘I)" : "Suggest notes for this chapter (⌃⌘I)") } }
                 }
             } else { ProgressView() }
         }
         .sheet(isPresented: $model.adding) { AddBook() }
         .confirmationDialog("Remove “\(model.removing?.title ?? "")” from Anki Read?", isPresented: Binding(get: { model.removing != nil }, set: { if !$0 { model.removing = nil } }), presenting: model.removing) { b in
             Button("Remove", role: .destructive) { model.does("removeBook", b.id) }
-        } message: { _ in Text("Its drafts and custom prompt are deleted. Notes already in Anki stay there, and the book stays in your reading app.") }
+        } message: { _ in Text("Its drafts, its custom prompt and what the AI learned from your comments for this book are deleted. Notes already in Anki stay there, and the book stays in your reading app.") }
         .alert("Anki Read", isPresented: Binding(get: { model.notice != nil }, set: { if !$0 { model.notice = nil } })) { Button("OK") {} } message: { Text(model.notice ?? "") }
+    }
+}
+
+/// The line to the right of the chapters, which can be dragged.
+private struct Edge: View {
+    @Binding var width: Double
+    /// How narrow the chapters and the page beside them can get.
+    static let least = 240.0, page = 330.0
+    @State private var before: Double?
+    var body: some View {
+        Divider().overlay {
+            Color.clear.frame(width: 9).contentShape(Rectangle())
+                .onHover { if $0 { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() } }
+                .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global).onChanged { d in
+                    if before == nil { before = width }
+                    width = min(420, max(Self.least, (before ?? width) + d.translation.width))
+                }.onEnded { _ in before = nil })
+        }.zIndex(1)
     }
 }
 
@@ -58,6 +94,7 @@ private struct BookList: View {
                     .contextMenu { Button("Remove Book…") { model.removing = b } }
             }
         }
+        .animation(.default, value: books.map(\.id))
         .toolbar { ToolbarItem { Button { model.adding = true } label: { Label("Add Book", systemImage: "plus") }.help("Add a book (⌘N)") } }
     }
 }
@@ -77,21 +114,43 @@ private struct ChapterList: View {
     @Environment(AppModel.self) private var model
     var body: some View {
         @Bindable var model = model
-        List(selection: $model.chapterKey) {
+        ScrollViewReader { page in List(selection: $model.chapterKey) {
             Section {
                 Label("Book Settings", systemImage: "gearshape").padding(.vertical, 2).tag(AppModel.bookSettings)
             }
             Section { ForEach(book.chapters.filter { !$0.hidden }) { c in
                 ChapterRow(chapter: c).contextMenu { if !c.about, c.notes.isEmpty { Button("Exclude This Section") { model.does("saveBook", book.id, ["exclude": c.key]) } } }
             } }
-        }
-        .navigationTitle(book.title)
+        }.onAppear { page.scrollTo(model.chapterKey) } }
         .safeAreaInset(edge: .bottom) {
-            if book.waiting > 0 {
-                Label("\(book.waiting == 1 ? "1 passage" : "\(book.waiting) passages") will show in color the next time you open this book in \(book.app). If it’s open now, close the book first.", systemImage: "paintbrush")
-                    .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(12).background(.bar)
-            }
+            VStack(alignment: .leading, spacing: 12) {
+                let added = book.chapters.filter { $0.added > 0 }, n = added.reduce(0) { $0 + $1.added }
+                if let first = added.first {
+                    Notice(symbol: "highlighter", text: n == 1 ? "1 new highlight to make a note of." : "\(n) new highlights to make notes of.") {
+                        Button(n == 1 ? "Make 1 Note" : "Make \(n) Notes") { model.chapterKey = first.key; model.does("createAdded", book.id) }
+                            .disabled(model.state?.ready != true || added.contains(where: \.working))
+                            .help("Writes notes from only these highlights, for you to review")
+                    }
+                }
+                if book.waiting > 0 {
+                    Notice(symbol: "paintbrush", text: "\(book.waiting == 1 ? "1 passage changes" : "\(book.waiting) passages change") color when you close this book in \(book.app) and open it again.") {
+                        if !book.link.isEmpty {
+                            Button("Reopen Book") { Task { await model.reopen(book) } }.disabled(model.reopening)
+                                .help("Quits \(book.app) and opens this book again at the page you were on")
+                        }
+                    }
+                }
+            }.font(.caption).frame(maxWidth: .infinity, alignment: .leading).padding(notices ? 12 : 0).background(.bar)
         }
+    }
+    private var notices: Bool { book.waiting > 0 || book.chapters.contains { $0.added > 0 } }
+}
+
+private struct Notice<Action: View>: View {
+    var symbol: String, text: String
+    @ViewBuilder var action: () -> Action
+    var body: some View {
+        Label { VStack(alignment: .leading, spacing: 8) { Text(text).foregroundStyle(.secondary); action() } } icon: { Image(systemName: symbol).foregroundStyle(.secondary) }
     }
 }
 
@@ -103,8 +162,8 @@ private struct ChapterRow: View {
             Text(c.title).lineLimit(2)
             HStack(spacing: 8) {
                 if !c.busy.isEmpty { ProgressView().controlSize(.mini) }
-                if !c.inAnki.isEmpty { Label("\(c.inAnki.count) in Anki", systemImage: "checkmark.circle.fill").labelStyle(.tight).foregroundStyle(.green) }
-                if !c.drafts.isEmpty { Label("\(c.drafts.count) to review", systemImage: "pencil.circle").labelStyle(.tight) }
+                if !c.inAnki.isEmpty { Text("\(c.inAnki.count) in Anki") }
+                if !c.drafts.isEmpty { Text("\(c.drafts.count) to review") }
                 HighlightCounts(counts: c.highlights)
             }.font(.caption).foregroundStyle(.secondary)
         }.padding(.leading, CGFloat(c.depth) * 14).padding(.vertical, 2).tag(c.key)

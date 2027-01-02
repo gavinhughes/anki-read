@@ -9,6 +9,14 @@ struct ChapterPage: View {
     private var busy: Bool { !chapter.busy.isEmpty }
 
     var body: some View {
+        ScrollViewReader { page in scroll.onChange(of: chapter.notes.first { $0.id == model.arrived }?.id, initial: true) { _, new in
+            guard let new else { return }
+            model.arrived = nil
+            if chapter.inAnki.contains(where: { $0.id == new }) { showAnki = true }
+            Task { withAnimation { page.scrollTo(new, anchor: .top) } }      // once it's there to scroll to
+        } }
+    }
+    private var scroll: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 header
@@ -19,9 +27,10 @@ struct ChapterPage: View {
                 else if chapter.notes.isEmpty { start } else { drafts; imported }
             }.padding(24).frame(maxWidth: 780, alignment: .leading).frame(maxWidth: .infinity)
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) { if !chapter.drafts.isEmpty { FeedbackBar(book: book, chapter: chapter) } }
-        .navigationTitle(chapter.title)
-        .toolbar { ToolbarItem { Spacer() }; ToolbarItem { if !chapter.drafts.isEmpty { send } } }
+        .safeAreaInset(edge: .bottom, spacing: 0) { if !chapter.drafts.isEmpty {
+            // What to do once you've looked them over: have them changed, or add them.
+            VStack(alignment: .trailing, spacing: 12) { FeedbackBar(book: book, chapter: chapter); send }.frame(maxWidth: 732).padding(.horizontal, 24).padding(.vertical, 12).frame(maxWidth: .infinity).background(.bar)
+        } }
     }
 
     private var header: some View {
@@ -32,10 +41,7 @@ struct ChapterPage: View {
                     Text("\(chapter.words) words")
                     if let d = chapter.density { Text("\(d.capitalized) information density").help("How many different names, numbers and specialized words it has for its length") }
                 } }
-                HStack(spacing: 12) {
-                    if !chapter.highlights.isEmpty { HighlightCounts(counts: chapter.highlights).fixedSize() }
-                    Label(chapter.deck, systemImage: "tray").labelStyle(.tight).lineLimit(1).truncationMode(.middle).help("The deck these notes go to: \(chapter.deck)")
-                }
+                Label(chapter.deck, systemImage: "tray").labelStyle(.tight).lineLimit(1).truncationMode(.middle).help("The deck these notes go to: \(chapter.deck)")
             }.font(.callout).foregroundStyle(.secondary)
         }
     }
@@ -45,8 +51,8 @@ struct ChapterPage: View {
         }.frame(maxWidth: .infinity).padding(.vertical, 60)
     }
     private var send: some View {
-        Button { model.does("import", book.id, chapter.key) } label: { Text("Add \(chapter.toSend.count) \(chapter.toSend.count == 1 ? "Note" : "Notes") to Anki").padding(.horizontal, 4) }
-            .modifier(Prominent()).disabled(chapter.working || chapter.toSend.isEmpty || editing != nil)
+        Button { model.does("import", book.id, chapter.key) } label: { Text("Add \(chapter.toSend.count) \(chapter.toSend.count == 1 ? "Note" : "Notes") to Anki") }
+            .buttonStyle(.borderedProminent).controlSize(.large).fixedSize().disabled(chapter.working || chapter.toSend.isEmpty || editing != nil)
             .help("Adds the drafts you haven’t skipped to \(chapter.deck)")
     }
 
@@ -55,7 +61,7 @@ struct ChapterPage: View {
         if !chapter.drafts.isEmpty {
             HStack(alignment: .firstTextBaseline) {
                 Text("To review").font(.headline)
-                Text("\(chapter.toSend.count) notes, \(cards) cards").foregroundStyle(.secondary)
+                Text("\(chapter.toSend.count) \(chapter.toSend.count == 1 ? "note" : "notes"), \(cards) \(cards == 1 ? "card" : "cards")").foregroundStyle(.secondary)
             }
             VStack(spacing: 10) { ForEach(chapter.drafts) { n in NoteCard(book: book, chapter: chapter, note: n, editing: $editing) } }
         }
@@ -65,23 +71,7 @@ struct ChapterPage: View {
         if !chapter.inAnki.isEmpty {
             DisclosureGroup(isExpanded: $showAnki) {
                 VStack(spacing: 10) { ForEach(chapter.inAnki) { n in NoteCard(book: book, chapter: chapter, note: n, editing: $editing) } }.padding(.top, 10)
-            } label: {
-                HStack(alignment: .firstTextBaseline) {
-                    Label("In Anki", systemImage: "checkmark.circle.fill").font(.headline).foregroundStyle(.green)
-                    Text("\(chapter.inAnki.count) notes. Edit them in Anki; changes show here.").foregroundStyle(.secondary)
-                }
-            }
-        }
-    }
-}
-
-/// A blue button in the toolbar. Before macOS 26 a toolbar shows a prominent button like any other.
-private struct Prominent: ViewModifier {
-    func body(content: Content) -> some View { if #available(macOS 26, *) { content.buttonStyle(.borderedProminent) } else { content.buttonStyle(Blue()) } }
-    private struct Blue: ButtonStyle {
-        @Environment(\.isEnabled) private var enabled
-        func makeBody(configuration c: Configuration) -> some View {
-            c.label.foregroundStyle(.white).padding(.horizontal, 6).padding(.vertical, 5).background(Color.accentColor.opacity(!enabled ? 0.4 : c.isPressed ? 0.8 : 1), in: RoundedRectangle(cornerRadius: 6))
+            } label: { Text("In Anki").font(.headline) }
         }
     }
 }
@@ -149,7 +139,7 @@ private struct AboutControl: View {
     @Environment(AppModel.self) private var model
     @State private var picked: Set<String>
     init(book: Book, chapter: Chapter) { self.book = book; self.chapter = chapter; _picked = State(initialValue: chapter.notes.isEmpty ? ["cover", "authors", "date"] : []) }
-    private var made: Set<String> { Set(chapter.notes.filter { $0.gone != true }.compactMap(\.part)) }
+    private var made: Set<String> { Set(chapter.notes.compactMap(\.part)) }
     private var parts: [String] { ["cover", "authors", "date"].filter { $0 != "cover" || made.contains($0) || FileManager.default.fileExists(atPath: book.cover) } }
     private var chosen: [String] { parts.filter { picked.contains($0) && !made.contains($0) } }
     var body: some View {
@@ -175,11 +165,12 @@ private struct AboutControl: View {
 /// What to keep in mind from what you tell the AI.
 private struct ScopePicker: View {
     @Binding var scope: String
-    var once = true
     var body: some View {
-        Picker("Remember", selection: $scope) {
-            Text("Remember for this book").tag("book"); Text("Remember for every book").tag("all"); if once { Text("Just this once").tag("once") }
-        }.labelsHidden().fixedSize()
+        Menu(scope == "book" ? "Remember for this book" : scope == "all" ? "Remember for every book" : "Just this once") {
+            Picker("Remember", selection: $scope) {
+                Text("Remember for this book").tag("book"); Text("Remember for every book").tag("all"); Text("Just this once").tag("once")
+            }.pickerStyle(.inline).labelsHidden()
+        }.menuStyle(.borderlessButton).foregroundStyle(.secondary).fixedSize()
     }
 }
 
@@ -187,28 +178,62 @@ private struct FeedbackBar: View {
     var book: Book, chapter: Chapter
     @Environment(AppModel.self) private var model
     @AppStorage("feedbackScope") private var scope = "book"
+    @FocusState private var focused: Bool
     private var id: String { book.id + chapter.key }
     private var text: String { model.feedback[id] ?? "" }
     private var ready: Bool { !chapter.working && model.state?.ready == true && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            TextField("Tell the AI what to change. For example: these are great, but nothing in Latin", text: Binding(get: { text }, set: { model.feedback[id] = $0 }), axis: .vertical)
-                .textFieldStyle(.roundedBorder).lineLimit(1...4).onSubmit(send)
-            HStack {
-                ScopePicker(scope: $scope)
-                Spacer()
-                Button("Send", action: send).disabled(!ready)
-            }
-        }.padding(.horizontal, 24).padding(.vertical, 12).background(.bar).overlay(alignment: .top) { Divider() }
+            if let l = chapter.learned { Lesson(learned: l) }
+            Composer(prompt: "Tell the AI what to change. For example: these are great, but nothing in Latin", label: "Tell the AI what to change", action: "Send", text: Binding(get: { text }, set: { model.feedback[id] = $0 }), lines: 1...8, ready: ready, focus: $focused, send: send) { ScopePicker(scope: $scope) }
+        }
     }
     private func send() {
         guard ready else { return }
         let said = text
         model.feedback[id] = nil
         Task {
-            await model.call("feedback", book.id, chapter.key, said, scope)
+            let done = await model.call("feedback", book.id, chapter.key, said, scope).flatMap { try? JSONDecoder().decode(Bool.self, from: $0) }
             // If it didn't work, what you typed comes back.
-            if let c = model.state?.books.first(where: { $0.id == book.id })?.chapters.first(where: { $0.key == chapter.key }), !c.problem.isEmpty, model.feedback[id] == nil { model.feedback[id] = said }
+            if done != true, model.feedback[id] == nil { model.feedback[id] = said }
+        }
+    }
+}
+
+/// Beside a chapter: what else you want notes about, in your own words.
+struct SuggestionsPane: View {
+    var book: Book, chapter: Chapter
+    @Environment(AppModel.self) private var model
+    @State private var writing = false
+    @State private var choosing = false
+    @State private var over = false
+    @FocusState private var focused: Bool
+    private var id: String { book.id + chapter.key }
+    private var text: String { model.suggestions[id] ?? "" }
+    private var ready: Bool { !chapter.working && model.state?.ready == true && !(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && chapter.attached.isEmpty) }
+    var body: some View {
+        ScrollView { VStack(alignment: .leading, spacing: 10) {
+            Text("Suggest Notes").font(.headline)
+            Composer(prompt: "What else do you want to remember from this chapter?", label: "Suggestions", action: "Make Notes", text: Binding(get: { text }, set: { model.suggestions[id] = $0.isEmpty ? nil : $0 }), lines: 2...20, list: true, writing: writing, ready: ready, top: attached, focus: $focused, send: send) {
+                Button { choosing = true } label: { Image(systemName: "paperclip").font(.system(size: 15)).foregroundStyle(.secondary).frame(width: 28, height: 28).contentShape(Rectangle()) }
+                    .buttonStyle(.plain).disabled(writing).accessibilityLabel("Attach").help("Attach pictures or PDFs. You can also drop or paste them here.")
+            }
+            .fileImporter(isPresented: $choosing, allowedContentTypes: Attachable.types, allowsMultipleSelection: true) { if case .success(let urls) = $0 { model.attach(book, chapter, urls) } }
+            Text("Put each idea on its own line. You can paste a screenshot with ⌘V, or attach pictures and PDFs. The AI writes notes from only these, for you to review.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }.padding(16) }
+            .overlay { if over { RoundedRectangle(cornerRadius: 14).fill(Color.accentColor.opacity(0.1)).strokeBorder(Color.accentColor, lineWidth: 2).padding(6).allowsHitTesting(false) } }
+            .overlay { Catcher(over: $over) { model.attach(book, chapter, $0, $1); focused = true } }
+    }
+    private var attached: AnyView? {
+        chapter.attached.isEmpty ? nil : AnyView(Attached(files: chapter.attached, folder: model.state?.files ?? "") { model.does("detach", book.id, chapter.key, $0.file) }.disabled(writing))
+    }
+    /// They stay until they've become notes, so nothing is lost if that doesn't work.
+    private func send() {
+        guard ready else { return }
+        writing = true
+        Task {
+            if let d = await model.call("createSuggested", book.id, chapter.key, text), let notes = try? JSONDecoder().decode([String].self, from: d) { model.suggestions[id] = nil; model.arrived = notes.first }
+            writing = false
         }
     }
 }
@@ -219,7 +244,13 @@ struct NoteCard: View {
     @Environment(AppModel.self) private var model
     @State private var fields: [String: String] = [:]
     @State private var passage = false
+    private var folder: String { model.state?.files ?? "" }
+    /// The picture that [picture] stands for while you edit.
+    private var picture: String? { note.fields.values.flatMap(FieldText.pictures).first ?? note.attached.flatMap { $0.picture ? $0.file : nil } }
     @State private var deleting = false
+    @State private var sending = false
+    /// Whether a note that becomes another type keeps its review history.
+    @State private var keep = false
     @AppStorage("noteFeedbackScope") private var scope = "all"
     @FocusState private var focused: Bool
     /// Your words about this note while you write them, or after they didn't get through. Nil when there's nothing to say.
@@ -231,15 +262,19 @@ struct NoteCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             top
-            if editing == note.id { editor } else { reading; if draft, book.story || chapter.about { truth.font(.callout).foregroundStyle(.secondary) } }
+            if editing == note.id { editor } else { reading(note.fields, type); if draft, book.story || chapter.about { truth.font(.callout).foregroundStyle(.secondary) } }
+            if let u = note.update { version(u) }
             if note.busy { Working(text: "“\(note.said ?? "")”") } else if typed != nil { comment }
-            if !note.busy, let l = note.learned { Label(l.isEmpty ? "Nothing in that to remember for other notes." : "Remembered: \(l)", systemImage: "lightbulb").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+            if !note.busy, let l = note.learned { Lesson(learned: l) }
             if let p = note.problem { Label(p, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.orange) }
+            if let d = note.moved { Label("In \(d)", systemImage: "tray").labelStyle(.tight).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).help("You moved this note in Anki") }
         }
         .padding(14).frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
         .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(.separator) }
         .opacity(note.out ? 0.45 : 1)
+        .onChange(of: note.update) { _, new in keep = false; if new != nil { model.arrived = note.id } }      // so its button is in view
+        .onChange(of: model.commenting, initial: true) { _, id in if id == note.id { model.commenting = nil; focused = true } }
         .confirmationDialog("Delete this note?", isPresented: $deleting) {
             Button("Delete", role: .destructive) { model.feedback[note.id] = nil; model.does("deleteDraft", book.id, chapter.key, note.id) }
         } message: { Text("You can’t undo this. The AI won’t write it again.") }
@@ -253,70 +288,109 @@ struct NoteCard: View {
                 }.menuStyle(.borderlessButton).fixedSize().disabled(chapter.working || editing != nil)
             } else { Text(note.type) }
             if note.cards > 1 { Text("\(note.cards) cards") }
-            if note.gone == true { Text("Deleted in Anki") }
             Spacer()
-            ViewThatFits(in: .horizontal) { actions.labelStyle(.tight); actions.labelStyle(.iconOnly) }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) { actions.labelStyle(.tight); addOne("Add to Anki") }
+                HStack(spacing: 12) { actions.labelStyle(.iconOnly); addOne("Add to Anki") }
+                HStack(spacing: 8) { actions.labelStyle(.iconOnly); addOne("Add") }
+            }
         }.buttonStyle(.borderless).font(.callout).foregroundStyle(.secondary)
     }
     /// Whether something a story presents as a fact is one. Notes about the story itself don't need to say so, and about the book only a doubtful date does.
     @ViewBuilder private var truth: some View {
         switch note.truth {
-        case "confirmed" where !chapter.about: Label("Confirmed fact", systemImage: "checkmark.seal").labelStyle(.tight).foregroundStyle(.green).fixedSize().help("The AI knows this to be true outside the book too. It goes by what it has learned, and doesn’t look it up.")
+        case "confirmed" where !chapter.about: Label("Confirmed fact", systemImage: "checkmark.seal").labelStyle(.tight).fixedSize().help("The AI knows this to be true outside the book too. It goes by what it has learned, and doesn’t look it up.")
         case "unsure": Label("Not confirmed", systemImage: "questionmark.diamond").labelStyle(.tight).foregroundStyle(.orange).fixedSize().help("The AI isn’t sure this is true. Check it before you learn it.")
         default: EmptyView()
         }
     }
+    /// Always with its name, so it isn't missed.
+    @ViewBuilder private func addOne(_ name: String) -> some View {
+        if draft, editing != note.id { Button(action: add) { Label(name, systemImage: "plus.circle").labelStyle(.tight).fixedSize() }.foregroundStyle(Color.accentColor).help("Add only this note to Anki").disabled(noAnki || note.out || note.busy || !chapter.busy.isEmpty) }
+    }
     /// With their names where there's room.
     private var actions: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
             if note.found {
                 Button { passage.toggle() } label: { Label("Passage", systemImage: "text.quote") }.help("Show the passage it comes from")
                     .popover(isPresented: $passage) { Text(note.quote).font(.system(.body, design: .serif)).textSelection(.enabled).padding(16).frame(width: 340).fixedSize(horizontal: false, vertical: true) }
-            } else if !chapter.about { Label("Check this one", systemImage: "questionmark.circle").labelStyle(.tight).foregroundStyle(.orange).help("The AI’s supporting quote isn’t in the chapter word for word.") }
+            } else if let a = note.attached {
+                if a.picture {
+                    Button { passage.toggle() } label: { Label("Picture", systemImage: "photo") }.help("Show the picture it comes from")
+                        .popover(isPresented: $passage) { if let i = NSImage(contentsOfFile: "\(folder)/\(a.file)") { Image(nsImage: i).resizable().scaledToFit().frame(maxWidth: 480, maxHeight: 480).padding(12) } }
+                } else { Button { NSWorkspace.shared.open(URL(filePath: "\(folder)/\(a.file)")) } label: { Label("PDF", systemImage: "doc.richtext") }.help("Open \(a.name), which it comes from") }
+            } else if !chapter.about { Label("Check this one", systemImage: "questionmark.circle").labelStyle(.tight).foregroundStyle(.orange).help(note.quote.isEmpty ? "The chapter doesn’t say this. The AI wrote it from what it knows." : "The AI’s supporting quote isn’t in the chapter word for word.") }
             if !note.out, editing != note.id {
                 Button { if typed == nil { model.feedback[note.id] = ""; focused = true } else { cancel() } } label: { Label("Comment", systemImage: "text.bubble") }.help("Tell the AI what’s wrong with this note").disabled(!chapter.busy.isEmpty || note.busy)
             }
-            if !draft, note.gone != true {
+            if !draft {
                 Button { Task { await model.editInAnki(book, chapter, note) } } label: { Label("Edit in Anki", systemImage: "pencil") }.help("Open this note in Anki, to change or delete it there. Changes show here when you come back.").disabled(model.state?.anki.profile.isEmpty != false)
             }
             if draft, editing != note.id {
-                Button { fields = note.fields.mapValues(FieldText.forEditing); editing = note.id } label: { Label("Edit", systemImage: "pencil") }.help("Change the words yourself").disabled(note.out || note.busy || !chapter.busy.isEmpty)
+                Button { fields = [:]; editing = note.id } label: { Label("Edit", systemImage: "pencil") }.help("Change the words yourself").disabled(editing != nil || note.out || note.busy || !chapter.busy.isEmpty)
                 Button { model.does("leaveOut", book.id, chapter.key, note.id, !note.out) } label: { note.out ? Label("Put Back", systemImage: "arrow.uturn.backward") : Label("Skip", systemImage: "minus.circle") }.help(note.out ? "Put it back" : "Don’t add this note to Anki. You can put it back until you add the others.").disabled(note.busy || !chapter.busy.isEmpty)
                 Button { deleting = true } label: { Label("Delete", systemImage: "trash") }.help("Delete this note").disabled(note.busy || !chapter.busy.isEmpty)
             }
         }.fixedSize()
     }
-    private var reading: some View {
-        let shown = order.filter { !(note.fields[$0] ?? "").isEmpty }
+    /// What the AI made of your comment on a note that's in Anki, for you to send there.
+    private func version(_ u: Note.Update) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(u.type.map { "New version, as \($0)" } ?? "New version").font(.callout.weight(.medium)).foregroundStyle(.secondary)
+            reading(u.type == nil ? note.fields.merging(u.fields) { $1 } : u.fields, model.type(u.type ?? note.type))
+            ForEach(u.split) { n in
+                Text("New note").font(.callout.weight(.medium)).foregroundStyle(.secondary).padding(.top, 6)
+                reading(n.fields, model.type(n.type))
+            }
+            if let t = u.type {
+                Toggle("Keep its review history", isOn: $keep).toggleStyle(.checkbox)
+                if keep { warning("Anki will need a full sync, which replaces what’s on your other devices. Sync them and this Mac before you update, or you lose reviews they haven’t synced. Afterwards, sync this Mac and choose Upload to AnkiWeb.") }
+                else { Text("Anki gets this as a new \(t) note in place of the old one, so its reviews start over.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+            }
+            // The add-on in Anki removes the card you came from. Any others are for you to remove.
+            let mine = model.fromAnki.flatMap { c in c.note == note.anki && c.card.map(u.loses.contains) == true ? c.card : nil }, others = u.loses.filter { $0 != mine }.count
+            if mine != nil { warning("This removes the card you were reviewing, with its review history.") }
+            if others > 0 { warning("\(others == 1 ? "One of this note’s cards" : "\(others) of this note’s cards") will have no question. To remove \(others == 1 ? "it" : "them") afterwards, choose Tools > Empty Cards in Anki.") }
+            ViewThatFits(in: .horizontal) { HStack(spacing: 8) { choices(u) }; VStack(alignment: .trailing, spacing: 8) { choices(u) } }
+                .frame(maxWidth: .infinity, alignment: .trailing).disabled(note.busy || !chapter.busy.isEmpty)
+        }.padding(12).background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+    }
+    @ViewBuilder private func choices(_ u: Note.Update) -> some View {
+        Button("Discard") { model.does("discard", book.id, chapter.key, note.id) }
+        Button(u.split.isEmpty ? "Update in Anki" : "Update and Add \(u.split.count) \(u.split.count == 1 ? "Note" : "Notes")") { Task { sending = true; await model.update(book, chapter, note, keep: keep); sending = false } }
+            .buttonStyle(.borderedProminent).disabled(sending || noAnki)
+    }
+    private func warning(_ s: String) -> some View { Label(s, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
+    private func reading(_ fields: [String: String], _ type: AppState.AnkiInfo.CardType?) -> some View {
+        let order = type?.fields ?? fields.keys.sorted(), shown = order.filter { !(fields[$0] ?? "").isEmpty }
         return VStack(alignment: .leading, spacing: 8) {
             ForEach(Array(shown.enumerated()), id: \.element) { i, f in
                 // The answer looks like the question. What's extra is quieter.
                 let main = i == 0 || type?.cloze != true && f == order.dropFirst().first
                 if i == 1, main { Divider() }
-                let text = note.fields[f] ?? ""
+                let text = fields[f] ?? ""
                 if FieldText.hasCover(text) { Cover(path: book.cover, height: 190).accessibilityHidden(false).accessibilityLabel("The book’s cover") }
+                ForEach(FieldText.pictures(text), id: \.self) { f in
+                    if let p = NSImage(contentsOfFile: "\(folder)/\(f)") { Image(nsImage: p).resizable().scaledToFit().frame(maxWidth: min(p.size.width, 480), maxHeight: 260, alignment: .leading).clipShape(RoundedRectangle(cornerRadius: 6)).accessibilityLabel(note.attached?.name ?? "Picture") }
+                }
                 if !FieldText.shown(text).characters.isEmpty { Text(FieldText.shown(text)).font(main ? .system(.title3, design: .serif) : .callout).foregroundStyle(main ? .primary : .secondary)
                     .strikethrough(note.out && i == 0).fixedSize(horizontal: false, vertical: true).textSelection(.enabled).help(f) }
             }
         }
     }
     private var comment: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            TextField("What’s wrong with this note? For example: the answer is a list, and it should be brief", text: Binding(get: { typed ?? "" }, set: { model.feedback[note.id] = $0 }), axis: .vertical)
-                .textFieldStyle(.roundedBorder).lineLimit(3...8).focused($focused).onSubmit(send)
-            HStack {
-                ScopePicker(scope: draft ? $scope : Binding(get: { scope == "once" ? "all" : scope }, set: { scope = $0 }), once: draft)
-                if !draft { Text("This note stays as it is in Anki.").foregroundStyle(.secondary) }
-                Spacer()
-                Button("Cancel", action: cancel)
-                Button("Send", action: send).disabled(!ready)
+        Composer(prompt: "What’s wrong with this note? For example: the answer is a list, and it should be brief", label: "What’s wrong with this note?", action: "Send", text: Binding(get: { typed ?? "" }, set: { model.feedback[note.id] = $0 }), lines: 1...8, ready: ready, focus: $focused, send: send) {
+            // In a narrow window there's no room for Cancel. The Comment button closes it too.
+            ViewThatFits(in: .horizontal) {
+                HStack { ScopePicker(scope: $scope); Spacer(minLength: 0); Button("Cancel", action: cancel).buttonStyle(.borderless) }
+                ScopePicker(scope: $scope)
             }
-        }.font(.body)
+        }
     }
     private var ready: Bool { chapter.busy.isEmpty && model.state?.ready == true && typed?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false }
     private func send() {
         guard ready, let said = typed else { return }
-        model.does("correct", book.id, chapter.key, note.id, said, !draft && scope == "once" ? "all" : scope)
+        model.does("correct", book.id, chapter.key, note.id, said, scope)
         model.feedback[note.id] = nil
     }
     private func cancel() {
@@ -324,23 +398,24 @@ struct NoteCard: View {
         model.feedback[note.id] = nil
     }
     private var editor: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Grid(alignment: .topLeading, horizontalSpacing: 10, verticalSpacing: 8) {
-                ForEach(order, id: \.self) { f in
-                    GridRow {
-                        Text(f).foregroundStyle(.secondary).padding(.top, 4).gridColumnAlignment(.trailing)
-                        TextField(f, text: Binding(get: { fields[f] ?? "" }, set: { fields[f] = $0 }), axis: .vertical).labelsHidden().textFieldStyle(.roundedBorder)
-                    }
-                }
-            }
-            HStack {
-                Spacer()
-                Button("Cancel") { editing = nil }.keyboardShortcut(.cancelAction)
-                Button("Save") {
-                    let new = fields.mapValues(FieldText.fromEditing)
-                    Task { if await model.call("edit", book.id, chapter.key, note.id, new) != nil { editing = nil } }
-                }.keyboardShortcut(.defaultAction)
-            }
+        VStack(alignment: .leading, spacing: 10) {
+            FormatButtons()
+            ForEach(Array(order.enumerated()), id: \.element) { i, f in FieldBox(label: f, html: FieldText.forEditing(note.fields[f] ?? ""), first: i == 0) { fields[f] = $0 } }
+            ViewThatFits(in: .horizontal) { HStack(spacing: 8) { finish }; VStack(alignment: .trailing, spacing: 8) { finish } }.frame(maxWidth: .infinity, alignment: .trailing)
         }
     }
+    @ViewBuilder private var finish: some View {
+        Button("Cancel") { editing = nil }.keyboardShortcut(.cancelAction)
+        Button("Save and Add to Anki") { Task { if await save() { add() } } }.disabled(noAnki)
+        Button("Save") { Task { await save() } }.buttonStyle(.borderedProminent).keyboardShortcut(.return, modifiers: .command).help("Save (⌘Return)")
+    }
+    /// What you didn't touch stays exactly as it was.
+    private func save() async -> Bool {
+        let new = note.fields.merging(fields.mapValues { FieldText.fromEditing($0, picture: picture) }) { $1 }
+        guard await model.call("edit", book.id, chapter.key, note.id, new) != nil else { return false }
+        editing = nil; return true
+    }
+    /// Sends this one to Anki. The other drafts wait.
+    private func add() { model.does("import", book.id, chapter.key, note.id) }
+    private var noAnki: Bool { model.state?.anki.profile.isEmpty != false }
 }

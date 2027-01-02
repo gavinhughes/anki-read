@@ -16,7 +16,10 @@ struct BookSettings: View {
             Section {
                 Picker("Use prompt for", selection: Binding(get: { book.focus }, set: { save(["focus": $0]) })) { Text("Fiction").tag("story"); Text("Nonfiction").tag("facts"); Text("Custom only").tag("custom") }.pickerStyle(.radioGroup)
             } footer: { Text(about).footer() }
-            Section("Custom prompt") { PromptEditor(saved: book.rules.joined(separator: "\n")) { model.does("saveRules", book.id, $0.components(separatedBy: "\n")) }.frame(height: 170) }
+            Section("Custom prompt") {
+                PromptEditor(saved: book.rules.joined(separator: "\n"), lines: 4...20) { model.does("saveRules", book.id, $0.components(separatedBy: "\n")) }
+                if let first = book.learned.first { LearnedButton(count: book.learned.count, item: first.id) }
+            }
             AmountSection(amount: book.amount) { save(["amount": $0]) }
             if !excluded.isEmpty {
                 Section("Excluded sections") {
@@ -26,7 +29,7 @@ struct BookSettings: View {
                 }
             }
             Section { Button("Remove Book…", role: .destructive) { model.removing = book } }
-        }.formStyle(.grouped).navigationTitle("Book Settings")
+        }.formStyle(.grouped)
     }
     private var about: String {
         switch book.focus {

@@ -6,9 +6,12 @@
 //   bytes(id)                the book's EPUB file
 //   highlights(id)           [{ id, color, text, note, cfi }]
 //   colors()                 [{ id, name, hex }], the colors highlights can have
-//   mark(id, marks, color)   colors passages: each is { recolor: highlight id } or { cfi, text }. Resolves to false if it couldn't just now
+//   mark(id, marks, color)   colors passages: each is { recolor: highlight id }, with { cfi, text } too if only that part of it should stay,
+//                            or { cfi, text } for a new one, which can have its own color and be like: another highlight's id.
+//                            Resolves to false if it couldn't just now
 //   settle(id)               whether what mark() did will last: 'kept', 'waiting' if it's too early to say, or '' if it has to be done again
 //                            Leave these two out if the app can't be written to
+//   link(id)                 opens the book in the app, for showing new colors. Leave it out if there's no such link
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -31,6 +34,7 @@ export class Readest {
     this.wrote = new Map()        // for each book: what was colored, and when the file was written
     this.running = running || (() => new Promise(done => execFile('/usr/bin/pgrep', ['-x', 'readest'], e => done(!e))))
   }
+  link(id) { return `readest://book/${id}` }
   async settings() { return json(path.join(this.home, 'settings.json')).catch(() => ({})) }
   async folder() { return (await this.settings()).localBooksDir || path.join(this.home, 'Readest/Books') }
   async config(id) { return path.join(await this.folder(), id, 'config.json') }
@@ -82,8 +86,9 @@ export class Readest {
     const notes = config.booknotes ||= [], now = Date.now(), done = new Map()
     for (const m of marks) {
       let n = notes.find(n => m.recolor ? n.id === m.recolor : n.type === 'annotation' && n.cfi === m.cfi && !n.deletedAt)
-      if (n) { if (n.color !== color && !n.deletedAt) { n.color = color; n.updatedAt = Math.max(now, (n.updatedAt || 0) + 1) } }
-      else if (m.cfi) notes.push(n = { id: Math.random().toString(36).slice(2, 9), type: 'annotation', cfi: m.cfi, style: 'highlight', color, text: m.text, note: '', createdAt: now, updatedAt: now })
+      const hue = m.color || color, moved = n && m.recolor && m.cfi && n.cfi !== m.cfi
+      if (n) { if ((n.color !== hue || moved) && !n.deletedAt) Object.assign(n, { color: hue, updatedAt: Math.max(now, (n.updatedAt || 0) + 1) }, moved && { cfi: m.cfi, text: m.text, xpointer0: null, xpointer1: null, crosspoint: null }) }      // as Readest does when the reader changes where one ends
+      else if (m.cfi && !m.recolor) notes.push(n = { id: Math.random().toString(36).slice(2, 9), type: 'annotation', cfi: m.cfi, style: notes.find(o => o.id === m.like)?.style || 'highlight', color: hue, text: m.text, note: '', createdAt: now, updatedAt: now })
       if (n) done.set(n.id, n.updatedAt || 0)
     }
     const after = JSON.stringify(config)

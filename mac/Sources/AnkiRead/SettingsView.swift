@@ -9,7 +9,7 @@ struct SettingsView: View {
                 CardsTab(state: s).tabItem { Label("Cards", systemImage: "rectangle.on.rectangle") }
                 PromptTab(settings: s.settings).tabItem { Label("Prompt", systemImage: "text.alignleft") }
                 HighlightsTab(state: s).tabItem { Label("Highlights", systemImage: "highlighter") }
-                RulesTab(rules: s.settings.rules)
+                RulesTab(settings: s.settings)
                     .tabItem { Label("Rules", systemImage: "list.bullet.clipboard") }
             }.frame(width: 560, height: 520)
         } else { ProgressView().frame(width: 560, height: 520) }
@@ -51,7 +51,7 @@ private struct AITab: View {
                 }
             } }
             Section("What the AI is sent") {
-                Text("The prompt, the book’s custom prompt, the chapter, your highlights in it, your rules, notes you’ve corrected, and some of your own Anki notes as examples of your style. You can choose which notes under Cards. When you add a book, its title, author and list of sections, to tell whether it’s fiction, and what to leave out.").foregroundStyle(.secondary)
+                Text("The prompt, the book’s custom prompt, the chapter, your highlights in it, what you suggest, attach or ask it to change, your rules, what it has learned from your comments, with those comments and the notes they were about, and some of your own Anki notes as examples of your style. You can choose which notes under Cards. When you add a book, its title, author and list of sections, to tell whether it’s fiction, and what to leave out.").foregroundStyle(.secondary)
             }
         }.formStyle(.grouped)
     }
@@ -110,6 +110,10 @@ private struct CardsTab: View {
                 }
             }
             Section {
+                if model.addon == .current { Label("Installed", systemImage: "checkmark.circle.fill").foregroundStyle(.secondary) }
+                else { Button(model.addon == .old ? "Update in Anki…" : "Add to Anki…") { Task { await model.installAddon() } } }
+            } header: { Text("Add-on for Anki") } footer: { Text("Puts an Anki Read button beside Edit when you review a note from here. If a card is wrong, the button brings you to it, so you can say what’s wrong and send the new version back.\(model.addon == .current ? "" : " Anki asks before it installs it. Then restart Anki.")").footer() }
+            Section {
                 Toggle("Choose for me", isOn: Binding(get: { state.settings.auto }, set: { model.save(["types": $0 ? NSNull() : state.settings.types as Any]) }))
                 if state.anki.types.isEmpty { Text("Open Anki to see your card types.").foregroundStyle(.secondary) }
                 if !state.settings.auto { ForEach(state.anki.types) { t in
@@ -149,20 +153,20 @@ private struct PromptTab: View {
         VStack(alignment: .leading, spacing: 10) {
             Picker("Prompt", selection: $focus) { Text("Fiction Prompt").tag("story"); Text("Nonfiction Prompt").tag("facts") }.pickerStyle(.segmented).labelsHidden().fixedSize().frame(maxWidth: .infinity)
             Text("The AI gets these instructions every time it writes or changes a note for a \(focus == "story" ? "fiction" : "nonfiction") book. Your rules are added to them, and win if the two disagree.").foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            PromptEditor(saved: settings.prompts[focus] ?? "", usual: settings.defaultPrompts[focus] ?? "") { model.save(["prompts": [focus: $0]]) }.id(focus)
-        }.padding(20)
+            PromptEditor(saved: settings.prompts[focus] ?? "", usual: settings.defaultPrompts[focus] ?? "", lines: 5...22) { model.save(["prompts": [focus: $0]]) }.id(focus)
+        }.padding(20).frame(maxHeight: .infinity, alignment: .top)
     }
 }
 /// A place to write a prompt, which can be put back to the usual one if there is one.
 struct PromptEditor: View {
-    var saved: String, usual: String? = nil, save: (String) -> Void
+    var saved: String, usual: String? = nil, lines: ClosedRange<Int>, save: (String) -> Void
     @State private var text: String?
     @State private var unsaved = false
     @State private var restoring = false
     private var shown: String { text ?? saved }
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            TextEditor(text: Binding(get: { shown }, set: { change($0) })).font(.body).padding(6).background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6)).overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.separator) }.accessibilityLabel("Prompt")
+            TextArea(label: "Prompt", text: Binding(get: { shown }, set: { change($0) }), lines: lines).textBox()
             HStack {
                 Text("Changes are saved as you type.").foregroundStyle(.secondary)
                 Spacer()
@@ -179,19 +183,21 @@ struct PromptEditor: View {
 
 /// Instructions for every book, one on each line.
 private struct RulesTab: View {
-    var rules: [String]
+    var settings: AppState.Settings
     @Environment(AppModel.self) private var model
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("The AI follows these in every book. Put each rule on its own line, such as: Keep answers under ten words. What you tell the AI to remember for every book is added here. If that was about one note, the note is kept as an example until you remove the rule.").foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            PromptEditor(saved: rules.joined(separator: "\n")) { model.save(["rules": $0.components(separatedBy: "\n")]) }
-        }.padding(20)
+            Text("The AI follows these in every book. Put each rule on its own line, such as: Keep answers under ten words. What the AI learns from your comments is kept apart from them, and your rules win if the two disagree.").foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            PromptEditor(saved: settings.rules.joined(separator: "\n"), lines: 5...19) { model.save(["rules": $0.components(separatedBy: "\n")]) }
+            LearnedButton(count: settings.learned.count + (model.state?.books ?? []).reduce(0) { $0 + $1.learned.count }).padding(.top, 6)
+        }.padding(20).frame(maxHeight: .infinity, alignment: .top)
     }
 }
 
 private struct HighlightsTab: View {
     var state: AppState
     @Environment(AppModel.self) private var model
+    @State private var ask: String?
     private var colors: [HighlightColor] { state.colors.reduce(into: []) { l, c in if !l.contains(where: { $0.id == c.id }) { l.append(c) } } }
     var body: some View {
         Form {
@@ -208,10 +214,21 @@ private struct HighlightsTab: View {
                     }
                 }
             }
+            if state.settings.highlights {
+                Section {
+                    TextField("Start them with", text: Binding(get: { ask ?? state.settings.ask }, set: { ask = $0 }), prompt: Text("Off"))
+                        .task(id: ask) { if (try? await Task.sleep(for: .seconds(0.5))) != nil { keep() } }.onDisappear(perform: keep)
+                } header: { Text("Instructions in your book") } footer: { Text(instructions).footer() }
+            }
             Section {
                 Toggle("Color passages once they’re in Anki", isOn: Binding(get: { state.settings.mark }, set: { model.save(["mark": $0]) }))
                 if state.settings.mark { Picker("Color", selection: Binding(get: { state.settings.markColor }, set: { model.save(["markColor": $0]) })) { ForEach(colors) { Text($0.name).tag($0.id) } } }
-            } footer: { Text("Shows in your book what you’ve committed to memory. A highlight that became a note changes color, and other passages get a new highlight. It shows the next time you open the book.").footer() }
+            } footer: { Text("Shows in your book what you’ve committed to memory. When a note comes from a highlight, the sentences it’s from change color and the rest keep theirs. Other passages get a new highlight. It shows the next time you open the book.").footer() }
         }.formStyle(.grouped)
     }
+    private var instructions: String {
+        let start = (ask ?? state.settings.ask).trimmingCharacters(in: .whitespacesAndNewlines)
+        return start.isEmpty ? "Choose how a note in your book starts when it’s an instruction for Anki Read, such as ar:" : "While you read, highlight a passage and add a note to it such as “\(start) make this a cloze”. Whatever its color, the passage becomes a note, made the way you say. Each instruction is followed once, and stays in your book. Leave this empty to turn it off."
+    }
+    private func keep() { if let ask, ask != state.settings.ask { model.save(["ask": ask]) } }
 }

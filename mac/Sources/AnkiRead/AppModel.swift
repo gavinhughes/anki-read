@@ -15,10 +15,26 @@ final class AppModel {
     /// What's selected above a book's chapters when it isn't one of them.
     static let bookSettings = "settings"
     private(set) var signingIn = false
-    var bookID: String? { didSet { if bookID != oldValue { chapterKey = Self.bookSettings; lookAgain() } } }
-    var chapterKey: String?
+    private(set) var reopening = false
+    var bookID: String? { didSet { if bookID != oldValue { chapterKey = Self.bookSettings; lookAgain(); opened() } } }
+    private var opening: Task<Void, Never>?
+    var chapterKey: String? { didSet { UserDefaults.standard.set([bookID ?? "", chapterKey ?? ""], forKey: "place") } }
     /// What's typed about the drafts of each chapter, and about single notes, kept while you look at another.
     var feedback: [String: String] = [:]
+    /// What's typed beside each chapter about notes it should have. It may be written over days of reading, so it's kept when the app quits.
+    var suggestions = UserDefaults.standard.dictionary(forKey: "suggestions") as? [String: String] ?? [:] { didSet { UserDefaults.standard.set(suggestions, forKey: "suggestions") } }
+    /// The first note that came of them, for its chapter to scroll to.
+    var arrived: String?
+    /// The note to put the cursor in the comment of.
+    var commenting: String?
+    /// A card you were reviewing, by its note's ID in Anki and its place among the note's cards.
+    struct Reviewed { var note: Int, card: Int? }
+    /// One to open once the engine has started.
+    private var wanted: Reviewed?
+    /// The one you came here from, until you've gone back to it.
+    private(set) var fromAnki: Reviewed?
+    /// What to show first of what the AI has learned.
+    var looking: String?
     private var engine: Engine?
 
     var book: Book? { state?.books.first { $0.id == bookID } }
@@ -44,8 +60,16 @@ final class AppModel {
     private func heard(_ d: Data) {
         do {
             state = try JSONDecoder().decode(AppState.self, from: d)
-            if book == nil { bookID = state?.books.first?.id }
+            if book == nil { openLast() }
+            if let wanted { self.wanted = nil; open(wanted) }
         } catch { notice = "I couldn’t read the engine’s report: \(error)" }
+    }
+
+    /// Starts at the book and chapter you had open last.
+    private func openLast() {
+        let last = UserDefaults.standard.stringArray(forKey: "place") ?? [], b = state?.books.first { $0.id == last.first }
+        bookID = (b ?? state?.books.first)?.id
+        if let c = b?.chapters.first(where: { $0.key == last.last && !$0.hidden }) { chapterKey = c.key }
     }
 
     /// Runs a call and shows what went wrong, if anything did.
@@ -56,9 +80,16 @@ final class AppModel {
     func does(_ name: String, _ args: Any...) { Task { guard let engine else { return }; do { try await engine.call(name, args) } catch { notice = error.localizedDescription } } }
     func save(_ patch: [String: Any]) { does("saveSettings", patch) }
 
-    func refresh() async { await call("refresh"); lookAgain() }
+    func refresh() async { addon = Self.findAddon(); await call("refresh"); lookAgain() }
     /// Highlights and notes may have changed in the other apps.
     private func lookAgain() { if let bookID { does("look", bookID) } }
+
+    /// Moves the book to the top of the list once you've stayed on it, so the list holds still while you go through it with the arrow keys.
+    private func opened() {
+        opening?.cancel()
+        guard let bookID, bookID != state?.books.first?.id else { return }
+        opening = Task { if (try? await Task.sleep(for: .seconds(0.7))) != nil { does("openBook", bookID) } }
+    }
 
     func library() async -> [Offer] { (await call("library")).flatMap { try? JSONDecoder().decode([Offer].self, from: $0) } ?? [] }
     func add(_ o: Offer) async -> Bool {
@@ -79,14 +110,68 @@ final class AppModel {
         if state?.ready != true, !key.isEmpty { save(["ai": ["way": "openrouter"]]) }
     }
 
+    /// Keeps pictures and PDFs with a chapter, to make notes from.
+    func attach(_ book: Book, _ chapter: Chapter, _ urls: [URL], _ ready: [Attachable] = []) {
+        Task {
+            do {
+                let files = try await Task.detached { try urls.map(Attachable.file) + ready }.value
+                await call("attach", book.id, chapter.key, files.map { ["name": $0.name, "data": $0.data.base64EncodedString()] })
+            } catch { notice = error.localizedDescription }
+        }
+    }
+
     // MARK: Anki, the app
 
     private static let ankiID = "net.ankiweb.anki"
     var ankiRunning: Bool { !NSRunningApplication.runningApplications(withBundleIdentifier: Self.ankiID).isEmpty }
     /// Opens a note in Anki, where it can be changed or deleted. What changed shows here when you come back.
     func editInAnki(_ book: Book, _ chapter: Chapter, _ note: Note) async {
-        guard await call("showInAnki", book.id, chapter.key, note.id) != nil, let anki = NSRunningApplication.runningApplications(withBundleIdentifier: Self.ankiID).first else { return }
+        guard await call("showInAnki", book.id, chapter.key, note.id) != nil else { return }
+        switchToAnki()
+    }
+    /// The reading app shows new colors only when it opens the book afresh, so it's closed first. Then the colors are put back if it wrote over them as it closed.
+    func reopen(_ book: Book) async {
+        guard let link = URL(string: book.link), let app = NSWorkspace.shared.urlForApplication(toOpen: link) else { notice = "I can’t find \(book.app) on this Mac."; return }
+        reopening = true; defer { reopening = false }
+        let running = { NSRunningApplication.runningApplications(withBundleIdentifier: Bundle(url: app)?.bundleIdentifier ?? "") }
+        running().forEach { $0.terminate() }
+        for _ in 0..<50 where !running().isEmpty { try? await Task.sleep(for: .milliseconds(200)) }
+        guard running().isEmpty else { notice = "\(book.app) is still open. Quit it, then open the book again to see the new colors."; return }
+        guard await call("markAgain") != nil else { return }
+        _ = try? await NSWorkspace.shared.open(link, configuration: .init())
+    }
+    /// Opens a note from its card in Anki, ready for you to say what's wrong with it.
+    func open(_ card: Reviewed) {
+        guard let state else { wanted = card; return }
+        NSApp.windows.first { $0.identifier?.rawValue.hasPrefix("main") == true }?.makeKeyAndOrderFront(nil)
+        for b in state.books { for c in b.chapters { if let n = c.notes.first(where: { $0.anki == card.note }) {
+            bookID = b.id; chapterKey = c.key
+            if feedback[n.id] == nil, n.said == nil { feedback[n.id] = "" }
+            fromAnki = card; arrived = n.id; commenting = n.id
+            return
+        } } }
+        notice = "That note’s book isn’t in Anki Read any more, so it can’t be changed here. You can still edit the note in Anki."
+    }
+    /// Sends the new version of a note, and goes back to its card if that's where you came from.
+    func update(_ book: Book, _ chapter: Chapter, _ note: Note, keep: Bool) async {
+        guard await call("update", book.id, chapter.key, note.id, keep) != nil, note.anki == fromAnki?.note else { return }
+        fromAnki = nil; switchToAnki()
+    }
+    private func switchToAnki() {
+        guard let anki = NSRunningApplication.runningApplications(withBundleIdentifier: Self.ankiID).first else { return }
         NSApp.yieldActivation(to: anki); anki.activate()
+    }
+    /// The add-on with the button that opens a note here. Anki installs it, and asks first.
+    enum Addon { case none, old, current }
+    private let addonFile = Bundle.main.url(forResource: "Anki Read", withExtension: "ankiaddon")
+    private(set) var addon = AppModel.findAddon()
+    private static func findAddon() -> Addon {
+        guard let there = try? Data(contentsOf: URL.applicationSupportDirectory.appending(path: "Anki2/addons21/anki_read/manifest.json")) else { return .none }
+        return there == Bundle.main.url(forResource: "addon", withExtension: "json").flatMap { try? Data(contentsOf: $0) } ? .current : .old      // its manifest says which version it is
+    }
+    func installAddon() async {
+        guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: Self.ankiID), let addonFile else { notice = "I can’t find Anki on this Mac. You can get it from apps.ankiweb.net."; return }
+        do { _ = try await NSWorkspace.shared.open([addonFile], withApplicationAt: app, configuration: .init()) } catch { notice = error.localizedDescription }
     }
     func openAnki() async {
         guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: Self.ankiID) else { notice = "I can’t find Anki on this Mac. You can get it from apps.ankiweb.net."; return }
