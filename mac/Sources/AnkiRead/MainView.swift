@@ -11,7 +11,7 @@ struct MainView: View {
             if let why = model.stopped {
                 ContentUnavailableView { Label("Something went wrong", systemImage: "exclamationmark.triangle") } description: { Text(why) } actions: { Button("Start Again") { Task { await model.launch() } } }
             } else if let state = model.state {
-                NavigationSplitView {
+                NavigationSplitView(columnVisibility: $model.columns) {
                     BookList(books: state.books).navigationSplitViewColumnWidth(min: 190, ideal: 230)
                 } detail: {
                     // Both are under one title bar, and the line between them starts below it.
@@ -23,7 +23,7 @@ struct MainView: View {
                                     HStack(spacing: 0) {
                                         ChapterList(book: b).frame(width: max(Edge.least, min(listWidth, space.size.width - Edge.page - 1)))
                                         Edge(width: $listWidth)
-                                        Group { if let c = model.chapter { ChapterPage(book: b, chapter: c).id(b.id + c.key) } else { BookSettings(book: b).id(b.id) } }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                                        Group { if model.searching { SearchPage(book: b).id(b.id) } else if let c = model.chapter { ChapterPage(book: b, chapter: c).id(b.id + c.key) } else if model.chapterKey == AppModel.wholeBook { WholeBookPage(book: b).id(b.id) } else { BookSettings(book: b).id(b.id) } }.frame(maxWidth: .infinity, maxHeight: .infinity)
                                     }
                                 }.frame(minWidth: Edge.least + Edge.page + 1)
                             }
@@ -41,6 +41,14 @@ struct MainView: View {
         .confirmationDialog("Remove “\(model.removing?.title ?? "")” from Anki Read?", isPresented: Binding(get: { model.removing != nil }, set: { if !$0 { model.removing = nil } }), presenting: model.removing) { b in
             Button("Remove", role: .destructive) { model.does("removeBook", b.id) }
         } message: { _ in Text("Its drafts, its custom prompt and what the AI learned from your comments for this book are deleted. Notes already in Anki stay there, and the book stays in your reading app.") }
+        .alert("Anki Read \(model.newer ?? "") is available", isPresented: Binding(get: { model.newer != nil }, set: { if !$0 { model.newer = nil } }), presenting: model.newer) { v in
+            Button("Open Download Page") { NSWorkspace.shared.open(Update.page) }
+            Button("Later", role: .cancel) { model.later(v) }
+        } message: { _ in Text("You have \(Update.mine). Download the new one, quit Anki Read, and drag it to Applications in place of this one. Your books and notes stay.\n\nYou can also do this later: choose Anki Read > Check for Updates.") }
+        .alert("Update the Anki add-on?", isPresented: $model.offeringAddon) {
+            Button("Update in Anki…") { Task { await model.installAddon() } }
+            Button("Later", role: .cancel) { model.addonLater() }
+        } message: { Text("This version of Anki Read comes with a newer one. Anki asks before it installs it. Then restart Anki.\n\nYou can also do this later, in Settings > Cards.") }
         .alert("Anki Read", isPresented: Binding(get: { model.notice != nil }, set: { if !$0 { model.notice = nil } })) { Button("OK") {} } message: { Text(model.notice ?? "") }
     }
 }
@@ -94,6 +102,7 @@ private struct BookList: View {
                     .contextMenu { Button("Remove Book…") { model.removing = b } }
             }
         }
+        .pane(.books) { model.bookID = books.map(\.id).next($0, from: model.bookID) }
         .animation(.default, value: books.map(\.id))
         .toolbar { ToolbarItem { Button { model.adding = true } label: { Label("Add Book", systemImage: "plus") }.help("Add a book (⌘N)") } }
     }
@@ -113,14 +122,23 @@ private struct ChapterList: View {
     var book: Book
     @Environment(AppModel.self) private var model
     var body: some View {
-        @Bindable var model = model
-        ScrollViewReader { page in List(selection: $model.chapterKey) {
+        VStack(spacing: 0) {
+            if book.hasNotes { SearchField().padding(.horizontal, 12).padding(.top, 12).padding(.bottom, 4) }
+            list
+        }
+    }
+    private var list: some View {
+        ScrollViewReader { page in List(selection: Binding(get: { model.searching ? nil : model.chapterKey }, set: { if $0 != nil || !model.searching { model.chapterKey = $0 } })) {
             Section {
                 Label("Book Settings", systemImage: "gearshape").padding(.vertical, 2).tag(AppModel.bookSettings)
+                Label("Whole Book", systemImage: "book").padding(.vertical, 2).tag(AppModel.wholeBook)
             }
             Section { ForEach(book.chapters.filter { !$0.hidden }) { c in
                 ChapterRow(chapter: c).contextMenu { if !c.about, c.notes.isEmpty { Button("Exclude This Section") { model.does("saveBook", book.id, ["exclude": c.key]) } } }
             } }
+        }.pane(.chapters) { by in
+            model.chapterKey = ([AppModel.bookSettings, AppModel.wholeBook] + book.chapters.filter { !$0.hidden }.map(\.key)).next(by, from: model.chapterKey)
+            page.scrollTo(model.chapterKey)
         }.onAppear { page.scrollTo(model.chapterKey) } }
         .safeAreaInset(edge: .bottom) {
             VStack(alignment: .leading, spacing: 12) {

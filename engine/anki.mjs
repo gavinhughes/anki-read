@@ -3,9 +3,11 @@ const SPECIAL = new Set(['FrontSide', 'Tags', 'Type', 'Deck', 'Subdeck', 'CardFl
 const text = html => html.replace(/<br\s*\/?>|<\/(div|p|li)>/gi, '\n').replace(/<(?!\/?(i|b|u|em|strong|sub|sup)\b)[^>]+>/gi, '').replace(/&nbsp;/g, ' ').replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, '\n').trim()
 
 export class Anki {
-  constructor({ url = 'http://127.0.0.1:8765' } = {}) { this.url = url }
+  constructor({ url = 'http://127.0.0.1:8765' } = {}) { this.url = url; this.last = Promise.resolve() }
 
-  async call(action, params = {}) {
+  /** One request at a time: AnkiConnect turns some away when many come at once, as when several chapters are written. */
+  call(action, params) { return this.last = this.last.catch(() => {}).then(() => this.send(action, params)) }
+  async send(action, params = {}) {
     let r
     try {
       r = await (await fetch(this.url, { method: 'POST', body: JSON.stringify({ action, version: 6, params }), signal: AbortSignal.timeout(20000) })).json()
@@ -62,12 +64,14 @@ export class Anki {
   /** Changes some of a note's fields. Its cards keep their place in the person's reviews. */
   async change(id, fields) { await this.call('updateNoteFields', { note: { id, fields } }) }
 
+  async delete(id) { await this.call('deleteNotes', { notes: [id] }) }
+
   /** Makes a note another type. Its cards keep their review history, but the next sync has to be a full one, which can lose what other devices haven't synced. */
   async convert(id, { type, fields }) { const [{ tags }] = await this.call('notesInfo', { notes: [id] }); await this.call('updateNoteModel', { note: { id, modelName: type, fields, tags } }) }
   /** Puts a new note of another type in the place of one, which needs no full sync. Gives the new ID, or null if it's already in that deck. */
   async replace(id, deck, note) {
     const [old] = await this.call('notesInfo', { notes: [id] }), [made] = await this.add(deck, [note], old.tags)
-    if (made) await this.call('deleteNotes', { notes: [id] })
+    if (made) await this.delete(id)
     return made
   }
 

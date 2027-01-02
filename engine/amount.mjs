@@ -20,7 +20,10 @@ export function weigh(text) {
   return { words: all.length, density: of ? Math.round(found / of * 1000) : 0 }
 }
 
-export const AMOUNTS = { few: 0.5, standard: 1, many: 2 }
+/** How many notes each coverage gives, next to the usual. */
+export const AMOUNTS = { gist: 0.25, light: 0.5, standard: 1, detailed: 1.5, extensive: 2 }
+/** What they were called before. */
+export const WERE = { few: 'light', many: 'extensive' }
 const MOST = 50
 /** Novels are mostly low, popular nonfiction medium, and books full of facts high. */
 export const level = density => density < 130 ? 'low' : density < 165 ? 'medium' : 'high'

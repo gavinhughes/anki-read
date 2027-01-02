@@ -1,5 +1,5 @@
-import AppKit
 import Observation
+import SwiftUI
 
 /// What the screens share: the engine's latest report and what's selected.
 @MainActor @Observable
@@ -13,12 +13,28 @@ final class AppModel {
     /// The book you're being asked about removing.
     var removing: Book?
     /// What's selected above a book's chapters when it isn't one of them.
-    static let bookSettings = "settings"
+    static let bookSettings = "settings", wholeBook = "plan"
     private(set) var signingIn = false
     private(set) var reopening = false
     var bookID: String? { didSet { if bookID != oldValue { chapterKey = Self.bookSettings; lookAgain(); opened() } } }
     private var opening: Task<Void, Never>?
-    var chapterKey: String? { didSet { UserDefaults.standard.set([bookID ?? "", chapterKey ?? ""], forKey: "place") } }
+    /// Going anywhere ends a search.
+    var chapterKey: String? { didSet { search = ""; UserDefaults.standard.set([bookID ?? "", chapterKey ?? ""], forKey: "place") } }
+    /// What you're looking for in the book's notes.
+    var search = ""
+    var searching: Bool { !search.allSatisfy(\.isWhitespace) }
+    /// Which of the three places to give the focus to. It's nil again once that's done.
+    var going: Pane?
+    var columns = NavigationSplitViewVisibility.automatic
+    /// The cards on the page, whether they have the focus, which of them the keys are for, and what to do with it.
+    var cards: [String] = []
+    var onCards = false
+    var card: String?
+    var cardKey: CardKey?
+    func focus(_ note: Note) { card = note.id; going = .cards }
+    private var window: NSWindow? { NSApp.windows.first { $0.identifier?.rawValue.hasPrefix("main") == true } }
+    /// Whether to put the cursor in the search field.
+    var finding = false
     /// What's typed about the drafts of each chapter, and about single notes, kept while you look at another.
     var feedback: [String: String] = [:]
     /// What's typed beside each chapter about notes it should have. It may be written over days of reading, so it's kept when the app quits.
@@ -38,7 +54,8 @@ final class AppModel {
     private var engine: Engine?
 
     var book: Book? { state?.books.first { $0.id == bookID } }
-    var chapter: Chapter? { book?.chapters.first { $0.key == chapterKey } }
+    /// The chapter that's open. There's none while you search the whole book.
+    var chapter: Chapter? { searching ? nil : book?.chapters.first { $0.key == chapterKey } }
     func color(_ id: String) -> HighlightColor? { state?.colors.first { $0.id == id } }
     func type(_ name: String) -> AppState.AnkiInfo.CardType? { state?.anki.types.first { $0.name == name } }
 
@@ -54,6 +71,17 @@ final class AppModel {
         engine = e
         do { try e.start(key: env["ANKI_READ_NODE"] == nil ? Keychain.read() : "") } catch { engine = nil; stopped = error.localizedDescription; return }
         await refresh()
+        // A newer app comes with a newer add-on, so that's first.
+        await lookForUpdate(); if newer == nil { offerAddon() }
+    }
+    /// The newest version of the app, when it's to be said that there is one. Choosing Later ends that until the next one.
+    var newer: String?
+    func later(_ version: String) { UserDefaults.standard.set(version, forKey: "updateLater") }
+    /// asked: you chose Check for Updates, so it says what it found in any case.
+    func lookForUpdate(asked: Bool = false) async {
+        guard let now = try? await Update.newest() else { if asked { notice = "I couldn’t find out whether there’s a new version. Check that you’re online, and try again." }; return }
+        if Update.isNewer(now, than: Update.mine) { if asked || UserDefaults.standard.string(forKey: "updateLater") != now { newer = now } }
+        else if asked { notice = "You have the newest version, \(Update.mine)." }
     }
     func quit() { engine?.onStop = nil; engine?.stop() }
     private func engineStopped() { engine = nil; stopped = "The engine stopped. Your drafts are saved." }
@@ -67,8 +95,10 @@ final class AppModel {
 
     /// Starts at the book and chapter you had open last.
     private func openLast() {
+        going = .chapters
         let last = UserDefaults.standard.stringArray(forKey: "place") ?? [], b = state?.books.first { $0.id == last.first }
         bookID = (b ?? state?.books.first)?.id
+        if b != nil, last.last == Self.wholeBook { chapterKey = Self.wholeBook }
         if let c = b?.chapters.first(where: { $0.key == last.last && !$0.hidden }) { chapterKey = c.key }
     }
 
@@ -84,11 +114,13 @@ final class AppModel {
     /// Highlights and notes may have changed in the other apps.
     private func lookAgain() { if let bookID { does("look", bookID) } }
 
-    /// Moves the book to the top of the list once you've stayed on it, so the list holds still while you go through it with the arrow keys.
+    /// Whether the list of books has the focus.
+    var onBooks = false { didSet { if !onBooks { opened() } } }
+    /// Moves the book to the top of the list once you've stayed on it, but not while you may be going through the list with the keys.
     private func opened() {
         opening?.cancel()
         guard let bookID, bookID != state?.books.first?.id else { return }
-        opening = Task { if (try? await Task.sleep(for: .seconds(0.7))) != nil { does("openBook", bookID) } }
+        opening = Task { if (try? await Task.sleep(for: .seconds(0.7))) != nil, !onBooks { does("openBook", bookID) } }
     }
 
     func library() async -> [Offer] { (await call("library")).flatMap { try? JSONDecoder().decode([Offer].self, from: $0) } ?? [] }
@@ -143,7 +175,7 @@ final class AppModel {
     /// Opens a note from its card in Anki, ready for you to say what's wrong with it.
     func open(_ card: Reviewed) {
         guard let state else { wanted = card; return }
-        NSApp.windows.first { $0.identifier?.rawValue.hasPrefix("main") == true }?.makeKeyAndOrderFront(nil)
+        window?.makeKeyAndOrderFront(nil)
         for b in state.books { for c in b.chapters { if let n = c.notes.first(where: { $0.anki == card.note }) {
             bookID = b.id; chapterKey = c.key
             if feedback[n.id] == nil, n.said == nil { feedback[n.id] = "" }
@@ -165,9 +197,14 @@ final class AppModel {
     enum Addon { case none, old, current }
     private let addonFile = Bundle.main.url(forResource: "Anki Read", withExtension: "ankiaddon")
     private(set) var addon = AppModel.findAddon()
+    private static let addonNow = Bundle.main.url(forResource: "addon", withExtension: "json").flatMap { try? Data(contentsOf: $0) }      // its manifest, which says which version it is
+    /// Whether to say that this app came with a newer one. Choosing Later ends that until the next version.
+    var offeringAddon = false
+    private func offerAddon() { offeringAddon = addon == .old && UserDefaults.standard.data(forKey: "addonLater") != Self.addonNow }
+    func addonLater() { UserDefaults.standard.set(Self.addonNow, forKey: "addonLater") }
     private static func findAddon() -> Addon {
         guard let there = try? Data(contentsOf: URL.applicationSupportDirectory.appending(path: "Anki2/addons21/anki_read/manifest.json")) else { return .none }
-        return there == Bundle.main.url(forResource: "addon", withExtension: "json").flatMap { try? Data(contentsOf: $0) } ? .current : .old      // its manifest says which version it is
+        return there == addonNow ? .current : .old
     }
     func installAddon() async {
         guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: Self.ankiID), let addonFile else { notice = "I can’t find Anki on this Mac. You can get it from apps.ankiweb.net."; return }

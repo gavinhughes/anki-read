@@ -26,7 +26,7 @@ export const schemas = {
   sort: strict({ focus: { type: 'string', enum: ['story', 'facts'] }, exclude: list(NUMBER) }),
 }
 
-const MEANING = {
+export const MEANING = {
   must: 'must become a note',
   interest: 'of interest: use it if it’s worth remembering',
   done: 'already in Anki: never make a note of it',
@@ -93,6 +93,10 @@ export const tasks = {
 ${parts.map(p => `- "${p}": ${PARTS[p]}`).join('\n')}
 "quote" is "" when the copyright page doesn't say it.`,
   createStory: count => `Write ${count} ${count === 1 ? 'note' : 'notes'}, even if the instructions above call for another number: first one for each highlight that must become a note, then what matters most, starting from the highlights of interest where they fit the instructions above. Write more only if the highlights that must become notes need it. Write fewer only if the chapter has nothing more worth remembering.`,
+  planned: (ideas, { more = 0, partly = false } = {}) => `${partly ? 'You get only the parts of the chapter that these ideas come from. […] stands for what’s left out.\n' : ''}Write one note for each of these ideas, which the reader has chosen from a plan for the whole book, and one for each highlight that must become a note, unless one of the ideas covers it. ${more ? `Then write ${more} more, from the chapter's most important ideas that aren't listed.` : 'Write nothing else, even if the instructions above call for another number.'} Write two for an idea only if it holds two facts that both matter.
+${ideas.map(i => `- ${i}`).join('\n')}`,
+  across: ideas => `These notes are about what ties the book together. In place of a chapter you get the passages that the ideas below rest on, from several chapters. Write exactly one note for each idea, in this order, even if the instructions above call for another number. Ask about the link the idea makes, such as what two parts of the book have in common, how one leads to another, or what changes from beginning to end, so that it can't be answered from one passage alone. The answer stays short.
+${ideas.map(i => `- ${i}`).join('\n')}`,
   revise: `The reader has looked at your drafts and says what they think. Do what they ask to the drafts that are listed.
 - "drop" lists the numbers of drafts to take away. "notes" lists new and rewritten notes. In "replaces" give the number of the draft a note takes the place of, or 0. A draft you replace needn't be in "drop".
 - When you take away a draft because of a kind of note they don't want, put a different note in its place, unless they want fewer.
@@ -118,7 +122,7 @@ const pictures = `
 
 const words = f => Object.entries(f).map(([k, v]) => `${k}: ${v}`).join(' | ')
 const brief = n => `[${n.type}] ${words(n.fields)}`
-const section = (title, body) => body ? `<${title}>\n${body}\n</${title}>` : ''
+export const section = (title, body) => body ? `<${title}>\n${body}\n</${title}>` : ''
 
 /** Everything the AI gets for a request, as its two messages. */
 export function messages({ task, truth, prompt, changed, types, examples, own, rules, learned, book, chapter, text, highlights, have, rejected, drafts, feedback, files = [] }) {

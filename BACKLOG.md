@@ -20,5 +20,7 @@
 - [ ] Notarize the app, so macOS opens it without a trip to Privacy & Security. Needs a paid Apple Developer account.
 - [ ] A version for Intel Macs.
 - [ ] Image occlusion: paste a diagram or map, and get cards that each hide one of its labels. The AI could suggest what to hide, for you to adjust. Two card types to look at: the Image Occlusion Enhanced add-on's, which needs a drawn mask for each card, and Anki's own Image Occlusion, which keeps the shapes as text. Both are left out of the card types for now (`engine/anki.mjs`).
+- [ ] Learning history in the plan for a whole book. Most useful first: leave out what you already have in other decks. That means sending some of those notes to the AI, so it should be a choice. What you forget often says more about how a card is written than about what matters, so it's a weaker guide.
+- [ ] Shared plans, so a popular book is read by the AI once and not once for each person. Only the ideas and how much they matter, never the book's text, your highlights or your prompt. Could start as files people add to a public GitHub repository, with no server. To settle first: whether a detailed list of a book's ideas may be published, and how to tell that two people have the same edition.
 - [ ] Books from other reading apps.
 - [ ] PDFs.

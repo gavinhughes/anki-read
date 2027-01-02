@@ -23,8 +23,8 @@ cp "$(swift build -c release --show-bin-path)/AnkiRead" "$C/MacOS/AnkiRead"; str
 vtool -set-build-version macos 14.0 "$(xcrun --sdk macosx --show-sdk-version)" -replace -output "$C/MacOS/AnkiRead" "$C/MacOS/AnkiRead" 2>/dev/null
 tar -xzf "build/cache/$N.tar.gz" -C build/cache "$N/bin/node" "$N/LICENSE"
 cp "build/cache/$N/bin/node" "$C/Helpers/node"; cp "build/cache/$N/LICENSE" "$C/Resources/Node license.txt"; cp ../LICENSE "$C/Resources/"
-(cd ../addon && zip -qX "$OLDPWD/$C/Resources/Anki Read.ankiaddon" __init__.py manifest.json)
-cp ../addon/manifest.json "$C/Resources/addon.json"      # says which version it is
+(cd ../addon && zip -qX "$OLDPWD/$C/Resources/Anki Read.ankiaddon" __init__.py manifest.json config.json config.md)
+cp ../addon/manifest.json "$C/Resources/addon.json"      # its version: raise it with every change to the add-on, and the app offers the update
 cp ../main.mjs ../package.json ../package-lock.json "$E/"; cp -R ../engine "$E/"
 # --install-links copies own-ai in, instead of linking to its folder on this Mac.
 cp -R ../node_modules "$E/"; [ ! -L "$E/node_modules/own-ai" ] || { echo "Run: npm install --install-links"; exit 1; }

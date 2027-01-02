@@ -6,6 +6,7 @@ import { Anki, cardCount } from '../engine/anki.mjs'
 import { level, suggest, weigh } from '../engine/amount.mjs'
 import { clean } from '../engine/cards.mjs'
 import { Engine } from '../engine/engine.mjs'
+import { excerpt, paragraph, parts } from '../engine/plan.mjs'
 import { PROMPTS } from '../engine/prompt.mjs'
 import { Readest } from '../engine/sources/readest.mjs'
 import { Store } from '../engine/store.mjs'
@@ -103,10 +104,10 @@ test('how many notes to suggest goes by the length and density of the chapter, t
   const plain = weigh('they went on and on and it was so '.repeat(1000)), dense = weigh('In 1066 Harold met William near Hastings, whose commanders expected reinforcements. '.repeat(700)); assert.deepEqual([plain.words, level(plain.density)], [9000, 'low'])
   assert.deepEqual(weigh('We met Ann. Then Ann left for Rome in 1998.'), { words: 10, density: 300 }, 'Ann, Rome and 1998, but not We or Then'); assert.deepEqual(weigh(''), { words: 0, density: 0 }); assert.ok(weigh('月亮把海水拉成两个隆起。').words > 4, 'without spaces too')
   assert.ok(dense.density > 0); const at = (words, density, story = false, amount = 'standard') => suggest({ words, density }, story, amount)
-  assert.deepEqual([at(600, 100), at(8000, 100), at(8000, 150), at(8000, 200), at(16000, 150)], [2, 11, 15, 20, 24]); assert.deepEqual([at(8000, 150, false, 'few'), at(8000, 150, false, 'many'), at(8000, 150, true), at(50, 100, true, 'few'), at(90000, 250)], [8, 30, 4, 1, 50])
+  assert.deepEqual([at(600, 100), at(8000, 100), at(8000, 150), at(8000, 200), at(16000, 150)], [2, 11, 15, 20, 24]); assert.deepEqual([at(8000, 150, false, 'light'), at(8000, 150, false, 'extensive'), at(8000, 150, true), at(50, 100, true, 'light'), at(90000, 250)], [8, 30, 4, 1, 50])
   const { e, ai, id, tides, view, told, make } = await setup(t), c = e.book(id).chapters.find(c => c.key === tides), book = () => e.view().books[0]; assert.equal(view().density, 'low')
   c.words = 8000; c.density = 150; assert.deepEqual([view().suggested, view().density, book().amount], [15, 'medium', 'standard']); ai.answers.push({ notes: [] }); const wrote = e.create(id, tides); assert.equal(view().busy, 'Writing 15 notes…'); await wrote; assert.match(told(), /Write 15 notes: /)
-  e.saveSettings({ amount: 'many' }); assert.equal(view().suggested, 30); e.saveBook(id, { amount: 'few' }); assert.deepEqual([view().suggested, book().amount, e.view().settings.amount], [8, 'few', 'many']); assert.throws(() => e.saveBook(id, { amount: 'x' }), /Unknown/); assert.throws(() => e.saveSettings({ amount: 'x' }), /Unknown/)
+  e.saveSettings({ amount: 'extensive' }); assert.equal(view().suggested, 30); e.saveBook(id, { amount: 'light' }); assert.deepEqual([view().suggested, book().amount, e.view().settings.amount], [8, 'light', 'extensive']); assert.throws(() => e.saveBook(id, { amount: 'x' }), /Unknown/); assert.throws(() => e.saveSettings({ amount: 'x' }), /Unknown/)
   e.saveBook(id, { focus: 'story' }); assert.equal(view().suggested, 2); c.words = 100; assert.equal(view().suggested, 1); for (const h of ['blue', 'yellow']) e.saveSettings({ color: { id: h, meaning: 'must' } }); await e.look(id); assert.equal(view().suggested, 2, 'one for each highlight that must become a note'); e.saveSettings({ highlights: false }); assert.equal(view().suggested, 1)
   delete c.density; c.words = 1; e.save(e.book(id)); const again = make(); assert.equal(again.view().books[0].chapters.find(c => c.key === tides).density, undefined); await again.look(id); const now = again.book(id).chapters.find(c => c.key === tides); assert.ok(now.words > 20 && now.density > 0, 'books added before this are weighed when they’re opened')
 })
@@ -286,6 +287,12 @@ test('notes edited in Anki show that way and ones deleted there are gone, and an
   a.profile = 'Me'; await e.look(id); assert.equal(view().notes[0].fields.Back, 'Edited'); assert.equal(view().notes.length, 1)
   ai.answers.push({ notes: [] }); await e.create(id, tides, 1); assert.match(asked(), /<already_have>\n- Front: What pulls.*\n<\/already_have>\n\n<turned_down>\n- Text: Slack/, 'the AI doesn’t write a deleted one again')
   a.notes.set(two, gone); await e.look(id); assert.equal(view().notes.length, 2, 'one that’s put back in Anki is back here')
+  // Deleting one here deletes it there.
+  a.profile = 'Someone else'; await assert.rejects(e.deleteInAnki(id, tides, view().notes[1].id), /another Anki profile/); assert.ok(a.notes.has(two)); a.profile = 'Me'
+  await e.deleteInAnki(id, tides, view().notes[1].id); assert.deepEqual([a.notes.has(one), a.notes.has(two), view().notes.map(n => n.anki)], [true, false, [one]]); await e.look(id); assert.equal(view().notes.length, 1)
+  ai.answers.push({ notes: [] }); await e.create(id, tides, 1); assert.match(asked(), /<turned_down>\n- Text: Slack/)
+  a.notes.set(two, gone); await e.look(id); assert.equal(view().notes.length, 2, 'and undoing it in Anki brings it back')
+  a.close(); await assert.rejects(e.deleteInAnki(id, tides, view().notes[1].id), /can’t reach Anki/); assert.equal(view().notes.length, 2, 'it stays if Anki is closed')
 })
 test('a note that’s moved in Anki says where it is, and what’s made from it goes there too', async t => {
   const { e, a, ai, id, tides, view } = await setup(t); ai.answers.push({ notes: [MOON, STAND] }); await e.create(id, tides, 2); await e.import(id, tides)
@@ -304,10 +311,10 @@ test('decks can be renamed and moved in Anki, and new notes follow them', async 
   a.rename('Sea::Coast::01 Tides', 'Tides'); await add(tides, STAND); await add(lights, note('Basic', { Front: 'Pharos?', Back: '280 BCE' }, 'Pharos was lit about 280 BCE.')); await e.look(id)
   assert.ok(![...a.decks.keys()].some(d => d.startsWith(book)), 'the old decks aren’t made again')
   assert.deepEqual([...view().notes, ...view('Lights').notes].map(n => [a.notes.get(n.anki).deck, n.moved]), [['Tides', undefined], ['Tides', undefined], ['Sea::Coast::03 Lights', undefined]])
-  // Another pattern is for what's added from then on.
-  e.saveSettings({ deck: '{book}::{chapter}' }); await e.look(id); assert.deepEqual(view().notes.map(n => n.moved), [undefined, undefined]); await add(tides, note('Basic', { Front: 'New?', Back: 'Yes' }, 'two bulges')); assert.deepEqual([a.notes.get(view().notes[2].anki).deck, ...view().notes.map(n => n.moved)], ['The Coast: A Primer::Tides', undefined, undefined, undefined])
+  // Another pattern is for other books: one that has notes isn't split.
+  e.saveSettings({ deck: '{book}::{chapter}' }); await e.look(id); assert.deepEqual(view().notes.map(n => n.moved), [undefined, undefined]); await add(tides, note('Basic', { Front: 'New?', Back: 'Yes' }, 'two bulges')); e.saveSettings({ deck: 'X::{chapter}' }); assert.deepEqual([a.notes.get(view().notes[2].anki).deck, view('Harbors').deck, make().view().books[0].chapters[3].deck, ...view().notes.map(n => n.moved)], ['Tides', 'Sea::Coast::02 Harbors', 'Sea::Coast::02 Harbors', undefined, undefined, undefined])
   // A deck that's deleted takes its notes with it, and the next ones get a new one.
-  for (const n of view().notes) a.notes.delete(n.anki); a.decks.delete('The Coast: A Primer::Tides'); await e.look(id); assert.equal(view().notes.length, 0); await add(tides, MOON); assert.deepEqual([view().notes.length, view().notes[0].moved, a.decks.has('The Coast: A Primer::Tides')], [1, undefined, true])
+  for (const n of view().notes) a.notes.delete(n.anki); a.decks.delete('Tides'); await e.look(id); assert.equal(view().notes.length, 0); await add(tides, MOON); assert.deepEqual([view().notes.length, view().notes[0].moved, a.decks.has('Sea::Coast::01 Tides')], [1, undefined, true])
 })
 test('notes from before decks were kept belong in their chapter’s deck, or where they are if that isn’t there', async t => {
   const { e, a, ai, id, tides, view, home, make } = await setup(t); ai.answers.push({ notes: [MOON, STAND] }); await e.create(id, tides, 2); await e.import(id, tides)
@@ -324,7 +331,7 @@ test('with Anki closed, notes can still be written but not sent', async t => {
 })
 test('Anki can be open without a profile', async t => { const { e, a } = await setup(t); a.profile = null; await e.refresh(); assert.equal(e.view().anki.profile, '') })
 test('decks can be named another way', async t => {
-  const { e, view } = await setup(t); e.saveSettings({ deck: 'Books::{author} – {book}::{chapter}' }); assert.equal(view().deck, 'Books::A. Writer – The Coast: A Primer::Tides'); assert.throws(() => e.saveSettings({ deck: 'Books::{book}' }), /\{chapter\}/)
+  const { e, view } = await setup(t); e.saveSettings({ deck: 'Books::{author} – {book}::{chapter}' }); assert.equal(view().deck, 'Books::A. Writer – The Coast: A Primer::Tides', 'a book without notes in Anki follows it'); assert.throws(() => e.saveSettings({ deck: 'Books::{book}' }), /\{chapter\}/)
 })
 test('cards are counted the way Anki makes them', () => {
   const type = (cards, cloze) => ({ cards: cards.map(front => ({ front, back: '' })), cloze })
@@ -348,4 +355,85 @@ test('a note in the book that starts with ar: is an instruction, followed once',
   ai.answers.push({ notes: [MOON] }); await e.create(id, tides, 1); assert.doesNotMatch(asked(), /ask why|ar:/)
   // Another start, or none
   await say('y1', 'ar: and when'); assert.equal(added(), 1); e.saveSettings({ ask: ' Card ' }); assert.equal(added(), 0); await say('y1', 'cards are fun'); assert.equal(added(), 0); await say('y1', 'card why'); assert.equal(added(), 1); e.saveSettings({ ask: '' }); assert.equal(added(), 0)
+})
+const idea = (idea, highlight = 0, paragraphs = [2]) => ({ idea, highlight, paragraphs }), rate = (levels, ...whys) => ({ across: [], ideas: levels.map((level, i) => ({ number: i + 1, level })), chapters: whys.map((why, i) => ({ number: i + 1, why })) })
+async function planned(t) {
+  const s = await setup(t), { e, id, ai } = s, plan = () => e.view().books[0].plan, rows = () => plan().chapters.map(c => [c.on, c.count]), settle = ai.ask
+  // Chapters are read at the same time, so each gets the answer for its own name.
+  s.by = { Tides: [idea('The moon makes tides'), idea('Slack water is a stand', 1), idea('Most coasts have two tides')], Harbors: [idea('A mole shelters a harbor')], Lights: [idea('Pharos was lit in 280 BCE'), idea('The moon makes the tides')] }
+  ai.ask = function (q) { if (q.name === 'ideas') { const c = q.messages[1].content.match(/Chapter: (.*)/)[1]; this.answers.unshift(s.by[c] instanceof Error ? s.by[c] : { ideas: s.by[c] }) } return settle.call(this, q) }
+  e.openPage = null; await e.look(id)
+  return { ...s, plan, rows, go: () => e.plan(id) }
+}
+test('a whole book is planned first, and another coverage doesn’t ask the AI again', async t => {
+  const { e, ai, id, go, plan, rows, view, by, asked, told, make } = await planned(t); e.saveRules(id, ['Only the sea.']); by.Tides[1].highlight = 2
+  assert.deepEqual([plan().unread, plan().chapters.length, rows()[0]], [3, 3, [true, 0]], 'the copyright page isn’t in it, and a short section is part of its chapter')
+  ai.answers.push(rate([1, 5, 3, 2, 5, 0], 'The main idea', 'One term', 'A detail')); await go()
+  assert.equal(ai.asked.length, 4); assert.match(told(), /"always"/); assert.match(asked(), /Only the sea\./); assert.match(asked(), /Chapter 1: Tides \(\d+ words\)\n1\. The moon makes tides\n2\. \(always\) Slack/)
+  assert.deepEqual(plan().chapters.map(c => [c.count, c.why, c.ideas.length]), [[3, 'The main idea', 3], [1, 'One term', 1], [0, 'A detail', 1]]); assert.deepEqual([plan().unread, plan().unrated, plan().doing, plan().old], [0, false, '', false])
+  const counts = amount => { e.saveBook(id, { amount }); return rows().map(r => r[1]) }
+  assert.deepEqual(['gist', 'light', 'standard', 'extensive'].map(counts), [[2, 0, 0], [2, 1, 0], [3, 1, 0], [3, 1, 1]], 'a highlight that must become a note is always in'); assert.equal(ai.asked.length, 4); assert.equal(view().suggested, 3)
+  assert.deepEqual(make().view().books[0].plan.chapters.map(c => c.count), [3, 1, 1], 'it lasts'); e.saveRules(id, ['Only ships.']); assert.equal(plan().old, true)
+})
+test('chapters can be left out of the plan or given another number', async t => {
+  const { e, ai, id, key, tides, go, plan, rows } = await planned(t); e.pick(id, null, false); assert.equal(plan().unread, 0); e.pick(id, null, true); e.pick(id, key('Harbors'), false); assert.equal(plan().unread, 2)
+  ai.answers.push(rate([1, 2, 3, 5, 0], 'a', 'b')); await go(); assert.deepEqual(rows(), [[true, 3], [false, 0], [false, 0]]); assert.equal(plan().chapters[1].read, false)
+  e.pick(id, key('Lights'), true); e.pick(id, tides, 2); assert.deepEqual(rows(), [[true, 2], [false, 0], [true, 1]]); assert.deepEqual(plan().chapters[0].ideas.map(i => i.chosen), [true, true, false])
+  e.pick(id, tides, false); e.saveBook(id, { amount: 'extensive' }); assert.deepEqual(rows(), [[false, 0], [false, 0], [true, 1]], 'one left out stays out')
+})
+test('notes are written from the plan, and a wider coverage brings only what’s new', async t => {
+  const { e, a, ai, id, key, tides, go, plan, rows, view, told } = await planned(t); e.pick(id, 'about', false); ai.answers.push(rate([1, 2, 5, 5, 5, 0], 'a', 'b', 'c')); await go(); assert.deepEqual(rows().map(r => r[1]), [2, 0, 0])
+  ai.answers.push({ notes: [MOON, STAND] }); await e.createPlanned(id); assert.match(told(), /- The moon makes tides\n- Slack water is a stand\n*$/); assert.match(told(), /Write nothing else, even if/); assert.equal(view().notes.length, 2)
+  assert.deepEqual(rows().map(r => r[1]), [0, 0, 0]); assert.deepEqual(plan().chapters[0].ideas.map(i => i.idea), ['Most coasts have two tides']); e.saveBook(id, { amount: 'extensive' }); assert.deepEqual(rows().map(r => r[1]), [1, 1, 1])
+  e.pick(id, key('Harbors'), false); e.pick(id, key('Lights'), false); ai.answers.push({ notes: [note('Basic', { Front: 'How many tides?', Back: 'Two' }, 'x')] }); await e.createPlanned(id); assert.equal(view().notes.length, 3)
+  const before = a.notes.size; await e.importBook(id); assert.equal(a.notes.size, before + 3); assert.equal(plan().doing, '')
+  a.close(); await assert.rejects(e.importBook(id), /can’t reach Anki/)
+})
+test('planning goes on from where it stopped', async t => {
+  const { e, ai, id, go, plan, by, view } = await planned(t), lights = by.Lights; by.Lights = Object.assign(new Error('You’ve used up your plan.'), { kind: 'plan' }); await assert.rejects(go(), /used up your plan/)
+  assert.deepEqual([plan().unread, plan().unrated, plan().doing], [1, true, '']); assert.equal(view('Lights').problem, '', 'it isn’t about that chapter'); assert.ok(plan().chapters.every(c => !c.count))
+  by.Lights = lights; ai.answers.push(Object.assign(new Error('Cut short'), { kind: 'length' })); await assert.rejects(go(), /Cut short/); assert.deepEqual([plan().unread, plan().unrated], [0, true])
+  const so = ai.asked.length; ai.answers.push(rate([1, 1, 1, 1, 1, 1], 'a', 'b', 'c')); await go(); assert.equal(ai.asked.length, so + 1, 'no chapter is read twice'); assert.deepEqual([plan().unrated, plan().chapters.map(c => c.count)], [false, [3, 1, 2]])
+  by.Tides = Object.assign(new Error('Odd answer'), { kind: 'parse' }); e.saveRules(id, ['x']); ai.answers.push(rate([1, 1, 1], 'b', 'c')); await e.plan(id, true); assert.deepEqual([plan().unread, view().problem], [1, 'Odd answer'], 'the others are planned')
+  const wait = go(); e.stop(id); assert.equal(plan().stopping, true); await assert.rejects(go(), /still busy/); await wait; assert.equal(plan().doing, '')
+})
+test('a chapter with long sections is planned by its sections', () => {
+  const c = (title, depth, words) => ({ title, depth, words }), of = (l, skip = () => false) => parts(l, skip).map(c => c.title)
+  const book = [c('Part 1', 0, 9000), c('One', 1, 4000), c('a', 2, 300), c('b', 2, 400), c('Two', 1, 5000), c('Notes', 0, 50), c('End', 0, 2000)]
+  assert.deepEqual(of(book), ['One', 'Two', 'Notes', 'End']); assert.deepEqual(of(book, c => c.title === 'Notes'), ['One', 'Two', 'End'])
+})
+test('a coverage chosen before there were five is kept', async t => {
+  const { e, id, make } = await setup(t); e.settings.amount = 'few'; e.store.write('settings', e.settings); e.book(id).amount = 'many'; e.store.save(e.book(id))
+  const now = make().view(); assert.deepEqual([now.settings.amount, now.books[0].amount], ['light', 'extensive'])
+})
+test('notes about the book itself are in the plan for it, without being planned', async t => {
+  const { e, a, ai, id, go, plan, view } = await planned(t), on = () => plan().about.map(p => [p.part, p.on]); assert.deepEqual(on(), [['authors', true], ['date', true]], 'there’s no picture of its cover')
+  e.pick(id, null, false); assert.deepEqual(on().map(p => p[1]), [false, false]); e.pick(id, 'about', true, 'date'); assert.deepEqual(on(), [['authors', false], ['date', true]]); assert.equal(plan().unread, 0)
+  ai.answers.push({ notes: [note('Basic', { Front: 'When was The Coast published?', Back: '1999' }, '', 0, { part: 'date', truth: 'unsure' })] }); await e.createPlanned(id)
+  assert.equal(ai.asked.length, 1); assert.deepEqual(on(), [['authors', false]]); const [n] = view('About the Book').notes; assert.equal(n.part, 'date'); e.deleteDraft(id, 'about', n.id); assert.deepEqual(on(), [['authors', false], ['date', false]], 'one that’s deleted isn’t planned again')
+})
+test('a copyright page is left out even if the AI keeps it', async t => {
+  const { e, ai, id, view } = await setup(t); e.removeBook(id); ai.exclude = []; await e.addBook('readest', 'abc'); await e.look(id); assert.equal(view('Copyright').excluded, true); assert.deepEqual([view('Copyright').number, view().number], [0, 1]); assert.ok(!e.view().books[0].plan.chapters.some(c => c.key === view('Copyright').key))
+  e.saveBook(id, { include: view('Copyright').key }); assert.equal(view('Copyright').excluded, false, 'unless they put it back')
+})
+test('a preface the table of contents leaves out turns up in a book that was added before', async t => {
+  const { e, r, id, view } = await setup(t); fs.writeFileSync(path.join(r.home, 'Readest/Books/abc/Coast.epub'), pretend.epub(true)); e.open.clear(); await e.look(id); await e.look(id)
+  assert.deepEqual(e.view().books[0].chapters.map(c => [c.title, c.number]), [['About the Book', 0], ['Copyright', 0], ['Preface', 1], ['Tides', 2], ['Harbors', 3], ['Lights', 4], ['Lenses', 5]]); assert.equal(view('Copyright').words, 3)
+})
+test('notes from the plan are written from only the paragraphs they need', async t => {
+  const { e, ai, id, key, tides, go, view, asked, told, r } = await planned(t); e.pick(id, null, false); e.pick(id, tides, true); ai.answers.push(rate([1, 1, 1], 'a')); await go()
+  assert.match(ai.asked.find(q => q.name === 'ideas').messages[1].content, /\[1\] Tides\n\[2\] The moon/); ai.answers.push({ notes: [MOON] }); await e.create(id, tides); assert.match(asked(), /<chapter>\nTides\nThe moon[^<]*minutes\.\n<\/chapter>/, 'all of it if that’s most of it')
+  const long = Array.from({ length: 40 }, (_, i) => `Paragraph ${i + 1} says something.`).join('\n'); assert.equal(excerpt(long, [20, 21]), '[…]\nParagraph 19 says something.\nParagraph 20 says something.\nParagraph 21 says something.\nParagraph 22 says something.\n[…]'); assert.equal(excerpt(long, [99]), long); assert.equal(excerpt(long, [1]).split('\n')[0], 'Paragraph 1 says something.')
+  assert.equal(paragraph(long, long.indexOf('Paragraph 7 ')), 7)
+  const c = e.book(id).chapters.find(c => c.key === key('Lights')); c.plan = { why: '', ideas: [{ idea: 'x', level: 1, at: [1] }] }; const words = (await e.read(e.book(id))).chapter(c.key); words.text = long; ai.answers.push({ notes: [STAND] }); await e.create(id, c.key); assert.match(asked(), /Paragraph 2 says something\.\n\[…\]\n<\/chapter>/); assert.match(told(), /only the parts of the chapter/)
+  c.plan.ideas.push({ idea: 'y', level: 1, at: [1] }); ai.answers.push({ notes: [MOON] }); await e.create(id, c.key, 2); assert.match(asked(), /Paragraph 40/, 'all of it when they ask for more than the plan has')
+})
+test('ideas about the whole book get notes of their own, from passages in several chapters', async t => {
+  const { e, r, ai, id, go, plan, view, asked, told } = await planned(t); e.pick(id, 'about', false); ai.answers.push({ ...rate([5, 5, 5, 5, 5, 5], 'a', 'b', 'c'), across: [{ idea: 'The coast is ruled by the moon', from: [1, 4, 99] }, { idea: 'Only one chapter', from: [1, 2] }] }); await go(); e.saveBook(id, { amount: 'gist' })
+  assert.deepEqual([plan().across.count, plan().across.ideas.map(i => i.idea)], [1, ['The coast is ruled by the moon']], 'one from a single chapter isn’t about the whole book'); assert.ok(plan().chapters.every(c => !c.count))
+  e.pick(id, 'about', false, 'across'); assert.equal(plan().across.on, false); e.pick(id, 'about', true); assert.equal(plan().across.on, false, 'they’re ticked by themselves'); e.pick(id, 'about', false); e.pick(id, null, true); assert.equal(plan().across.on, true); e.saveBook(id, { amount: 'gist' }); for (const c of plan().chapters) e.pick(id, c.key, false); e.pick(id, 'about', false)
+  ai.answers.push({ notes: [note('Basic', { Front: 'What rules the coast?', Back: 'The moon' }, 'The moon pulls the sea into two bulges')] }); await e.createPlanned(id); assert.match(asked(), /From “Tides”:\n[^]*From “Harbors”:/); assert.match(told(), /ties the book together/); assert.doesNotMatch(told(), /COVER|\[cover\]/)
+  const [n] = view('About the Book').notes; assert.equal(n.found, true); assert.deepEqual(plan().across.ideas, [])
+  ai.answers.push({ rule: '', updates: 0, conflict: '', notes: [note('Basic', { Front: 'What rules every coast?', Back: 'The moon' }, 'The moon pulls the sea into two bulges')] }); await e.correct(id, 'about', n.id, 'shorter', 'once'); assert.match(asked(), /From “Tides”/); assert.equal(view('About the Book').notes[0].found, true)
+  await e.importBook(id); assert.ok(r.read().booknotes.some(b => b.color === 'violet' && /moon pulls/.test(b.text)), 'its passage is colored in its own chapter')
 })

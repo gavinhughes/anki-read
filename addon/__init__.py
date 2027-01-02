@@ -1,4 +1,4 @@
-"""Puts a button beside Edit when you review a note made with Anki Read. It opens the note there, to have it changed."""
+"""Puts a button beside Edit when you review a note made with Anki Read, with a shortcut. It opens the note there, to have it changed."""
 import json
 
 from anki.errors import NotFoundError
@@ -22,21 +22,36 @@ SHOW = """(show => {
 })(%s)"""
 
 
+def shortcut():
+    return (mw.addonManager.getConfig(__name__) or {}).get("shortcut")
+
+
 def show(card):
-    mw.reviewer.bottom.web.eval(SHOW % (json.dumps(SAYS), json.dumps(card.note().has_tag(TAG))))
+    says = f"{SAYS}\nShortcut key: {shortcut()}" if shortcut() else SAYS
+    mw.reviewer.bottom.web.eval(SHOW % (json.dumps(says), json.dumps(card.note().has_tag(TAG))))
 
 
 fixing = None  # the ID of the card whose note was opened in Anki Read last
 
 
 def pressed(handled, message, context):
-    global fixing
     if message != "anki-read":
         return handled
-    if card := mw.reviewer.card:
+    open_note()
+    return (True, None)
+
+
+def keys(state, shortcuts):
+    if state == "review" and shortcut():
+        shortcuts.append((shortcut(), open_note))
+
+
+def open_note():
+    global fixing
+    card = mw.reviewer.card
+    if card and card.note().has_tag(TAG):
         fixing = card.id
         QDesktopServices.openUrl(QUrl(f"anki-read://note/{card.nid}?card={card.ord}"))  # macOS says so if Anki Read isn't there
-    return (True, None)
 
 
 def changed(changes, handler):
@@ -62,5 +77,6 @@ def empty(card):
 
 
 gui_hooks.reviewer_did_show_question.append(show)
+gui_hooks.state_shortcuts_will_change.append(keys)
 gui_hooks.webview_did_receive_js_message.append(pressed)
 gui_hooks.operation_did_execute.append(changed)

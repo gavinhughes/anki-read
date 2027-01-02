@@ -3,15 +3,16 @@ import { EventEmitter } from 'node:events'
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import { cardCount, cardsOf } from './anki.mjs'
-import { AMOUNTS, level, suggest, weigh } from './amount.mjs'
+import { AMOUNTS, level, suggest, weigh, WERE } from './amount.mjs'
 import { accept, clean, COVER, messages, PARTS, PICTURE, schemas, sortOut, tasks, truths } from './cards.mjs'
 import { ABOUT, Epub } from './epub.mjs'
 import { learn, separate, tidy } from './learned.mjs'
+import { excerpt, LEVELS, listIdeas, paragraph, parts, rateIdeas, schemas as planSchemas } from './plan.mjs'
 import { PROMPTS } from './prompt.mjs'
 
 export const DEFAULTS = {
   ai: { way: '', model: '', effort: 'medium' },
-  amount: 'standard',                              // how many notes to suggest for a chapter: 'few', 'standard' or 'many'
+  amount: 'standard',                              // how much of a book becomes notes: one of LEVELS in plan.mjs
   deck: '{app}::{book}::{number} {chapter}',
   types: null,                                     // names of card types, or null for the ones used most in the last year
   style: '',                                       // the deck whose notes show the AI the person's style, '' for all of them, 'none' for no notes
@@ -25,7 +26,8 @@ export const DEFAULTS = {
 }
 const USUAL = { blue: 'must' }      // any other color is of interest
 const MEANINGS = ['must', 'interest', 'done', 'ignore'], SCOPES = ['book', 'all', 'once']
-const TAG = 'anki-read', EXAMPLES = 10, AUTO_TYPES = 4, TURNED_DOWN_KEPT = 100, BOOKS_OPEN = 2, MAX_NOTES = 100, ATTACHED = 6
+const TAG = 'anki-read', EXAMPLES = 10, AUTO_TYPES = 4, TURNED_DOWN_KEPT = 100, BOOKS_OPEN = 2, MAX_NOTES = 100, ATTACHED = 6, AT_ONCE = 3, ACROSS = 6, PLANNER = 2      // PLANNER goes up when plans get better, so the ones from before can be made again
+const STOPS = ['plan', 'key', 'credit', 'model', 'network']      // what would go wrong with every other chapter too
 const overlap = (a, b) => Math.max(0, Math.min(a[1], b[1]) - Math.max(a[0], b[0]))
 const size = r => r[1] - r[0]
 const letters = s => s.replace(/[^\p{L}\p{N}]/gu, '')
@@ -50,9 +52,11 @@ export class Engine extends EventEmitter {
     this.sweep()
     if (this.settings.lessons) { this.settings = separate(this.settings); store.write('settings', this.settings) }
     for (const b of this.books.values()) if (!b.learned) { this.books.set(b.id, separate(b)); store.save(this.books.get(b.id)) }
+    for (const x of [this.settings, ...this.books.values()]) if (WERE[x.amount]) x.amount = WERE[x.amount]
     this.colors = {}; this.profile = ''
     this.open = new Map()        // books being read, latest last
     this.jobs = new Map(); this.problems = new Map(); this.seen = new Map()
+    this.runs = new Map()        // what's being done for a whole book: { doing, at, of, stopping, problem }
     this.correcting = new Set(); this.learned = new Map(); this.line = Promise.resolve()      // notes the person has said something about, one after another
     this.sorting = new Map()     // books the AI is being asked about
     this.sent = new Map()        // for each book, the notes whose passages were colored but may still be written over
@@ -75,7 +79,7 @@ export class Engine extends EventEmitter {
       ways: this.ai.ways(), ready: this.aiReady(),
       anki: { profile: this.profile, types: this.known.types.map(t => ({ name: t.name, used: t.used, fields: t.fields, cloze: t.cloze })), decks: this.known.decks }, files: this.store.files,
       books: [...this.books.values()].sort((a, b) => (b.opened || 0) - (a.opened || 0) || a.title.localeCompare(b.title)).map(b => ({
-        id: b.id, title: b.title, author: b.author, cover: b.cover, app: this.source(b).name, link: this.source(b).link?.(b.ref) || '', focus: b.focus || '', amount: this.amount(b), rules: b.rules, learned: this.viewLearned(b.learned), waiting: this.unmarked(b).filter(n => n.found || n.highlight).length,
+        id: b.id, title: b.title, author: b.author, cover: b.cover, app: this.source(b).name, link: this.source(b).link?.(b.ref) || '', focus: b.focus || '', amount: this.amount(b), rules: b.rules, learned: this.viewLearned(b.learned), waiting: this.unmarked(b).filter(n => n.found || n.highlight).length, plan: this.viewPlan(b),
         chapters: (added => b.chapters.map(c => ({ ...this.viewChapter(b, c), added: added.get(c)?.length || 0 })))(this.added(b)),
       })),
     }
@@ -91,9 +95,9 @@ export class Engine extends EventEmitter {
       return { ...n, update, moved: moved || undefined, cards: cardCount(type, n.fields), busy: this.correcting.has(n.id), learned: this.learned.get(n.id) }
     }
     return {
-      key: c.key, title: c.title, depth: c.depth, number: c.number, minor: c.minor, words: c.words, density: c.density === undefined ? undefined : level(c.density), suggested: this.suggested(book, c), deck: this.now(this.deck(book, c)), highlights: colors,
+      key: c.key, title: c.title, depth: c.depth, number: c.number, minor: c.minor, words: c.words, density: c.density === undefined ? undefined : level(c.density), suggested: this.suggested(book, c), planned: this.planned(book, c).length, deck: this.now(this.deck(book, c)), highlights: colors,
       excluded: this.excluded(book)[c.key], attached: c.attached || [],
-      busy: this.jobs.get(at) || '', problem: this.problems.get(at) || '', learned: this.learned.get(at),
+      busy: this.jobs.get(at) || '', problem: this.problems.get(at)?.message || '', learned: this.learned.get(at),
       notes: c.notes.filter(n => !n.gone).map(show),
     }
   }
@@ -117,7 +121,7 @@ export class Engine extends EventEmitter {
     const part = s => s.replace(/::+/g, ':').replace(/"/g, '’').replace(/\s+/g, ' ').replace(/^[\s:]+|[\s:]+$/g, '')
     const width = String(book.chapters.filter(c => c.number).length).length
     const values = { app: this.source(book).name, book: book.title, author: book.author, chapter: chapter.title, number: chapter.number ? String(chapter.number).padStart(Math.max(2, width), '0') : '' }
-    return this.settings.deck.split('::').map(p => part(p.replace(/\{(\w+)\}/g, (_, k) => values[k] ?? ''))).filter(Boolean).join('::')
+    return (book.deck || this.settings.deck).split('::').map(p => part(p.replace(/\{(\w+)\}/g, (_, k) => values[k] ?? ''))).filter(Boolean).join('::')
   }
   /** The IDs of the decks that were made for chapters, and the ones those are in, by the names they were made with. */
   made() { return ((this.known.made ||= {})[this.known.profile || ''] ||= {}) }
@@ -166,7 +170,12 @@ export class Engine extends EventEmitter {
     if (patch.ai) s.ai = { ...s.ai, ...patch.ai }
     if (patch.ai?.way && !patch.ai.model) s.ai.model = this.ai.ways().find(w => w.id === patch.ai.way)?.models[0]?.id || ''
     if (patch.amount) { if (!AMOUNTS[patch.amount]) throw new Error('Unknown amount'); s.amount = patch.amount }
-    if (patch.deck !== undefined) { if (!/\{chapter\}/.test(patch.deck)) throw new Error('The deck name needs {chapter}, or every chapter would share one deck.'); s.deck = patch.deck.trim() }
+    if (patch.deck !== undefined) {
+      if (!/\{chapter\}/.test(patch.deck)) throw new Error('The deck name needs {chapter}, or every chapter would share one deck.')
+      // A book with notes in Anki keeps the pattern it has, so it isn't split between two places.
+      if (patch.deck.trim() !== s.deck) for (const b of this.books.values()) if (!b.deck && b.chapters.some(c => c.notes.some(n => n.anki && !n.gone))) { b.deck = s.deck; this.store.save(b) }
+      s.deck = patch.deck.trim()
+    }
     if (patch.types !== undefined) { if (patch.types && !patch.types.length) throw new Error('Keep at least one card type.'); s.types = patch.types }
     for (const [focus, p] of Object.entries(patch.prompts || {})) { if (!PROMPTS[focus]) throw new Error('Unknown focus'); s.prompts[focus] = p.trim() === PROMPTS[focus] ? '' : p.trim() }
     for (const k of ['style', 'highlights', 'mark', 'markColor']) if (patch[k] !== undefined) s[k] = patch[k]
@@ -196,12 +205,13 @@ export class Engine extends EventEmitter {
     const all = await Promise.all([...this.sources.values()].map(async s => (await s.books()).map(b => ({ ...b, source: s.id, app: s.name }))))
     return all.flat().filter(b => !this.books.has(`${b.source}-${b.id}`)).sort((a, b) => !!a.problem - !!b.problem || b.progress - a.progress || a.title.localeCompare(b.title))
   }
+  section(epub, c) { return { key: c.key, title: c.title, depth: c.depth, number: c.number, minor: c.minor, ...weigh(epub.chapter(c.key).text), notes: [], rejected: [] } }
   async addBook(source, ref) {
     const s = this.sources.get(source), found = (await s.books()).find(b => b.id === ref), id = `${source}-${ref}`
     if (!found || found.problem) throw new Error(found?.problem || 'That book isn’t there any more.')
     if (this.books.has(id)) return { id }
     const epub = await this.read({ id, source, ref })
-    const chapters = epub.chapters.map(c => ({ key: c.key, title: c.title, depth: c.depth, number: c.number, minor: c.minor, ...weigh(epub.chapter(c.key).text), notes: [], rejected: [] }))
+    const chapters = epub.chapters.map(c => this.section(epub, c))
     const book = { id, source, ref, title: found.title, author: found.author, cover: found.cover, opened: Date.now(), rules: [], learned: [], chapters: [aboutTheBook(), ...chapters.filter(c => c.words)] }
     this.books.set(id, book)
     this.save(book)
@@ -211,16 +221,22 @@ export class Engine extends EventEmitter {
     this.sort(book)
     return { id }
   }
-  /** What a book has of its own. focus: 'story' for the fiction prompt, 'facts' for the nonfiction one, or 'custom' for only the book's own. amount: how many notes to suggest, instead of the usual. exclude, include: a section to leave out of the list or put back, by key. */
+  /** What a book has of its own. focus: 'story' for the fiction prompt, 'facts' for the nonfiction one, or 'custom' for only the book's own. amount: how much of it becomes notes, instead of the usual. exclude, include: a section to leave out of the list or put back, by key. */
   saveBook(id, { focus, amount, exclude, include }) {
     const b = this.book(id)
     if (focus) { if (!PROMPTS[focus] && focus !== 'custom') throw new Error('Unknown focus'); b.focus = focus }
-    if (amount) { if (!AMOUNTS[amount]) throw new Error('Unknown amount'); b.amount = amount }
+    if (amount) {
+      if (!AMOUNTS[amount]) throw new Error('Unknown amount')
+      b.amount = amount
+      for (const c of b.chapters) if (c.plan?.count) delete c.plan.count      // a chapter they've left out of the plan stays out
+    }
     if (exclude || include) b.excluded = { ...this.excluded(b), [exclude || include]: !!exclude }
     this.save(b)
   }
-  /** The sections that aren't worth making notes from, by key, and whether each is left out: the person can put one back. Until the AI has said, it goes by their titles. */
-  excluded(book) { return book.excluded || Object.fromEntries(book.chapters.filter(c => c.minor).map(c => [c.key, true])) }
+  /** The sections that aren't worth making notes from, by key, and whether each is left out: the person can put one back. Those that are plain from their titles, and any others the AI finds. */
+  excluded(book) { return { ...Object.fromEntries(book.chapters.filter(c => c.minor).map(c => [c.key, true])), ...book.excluded } }
+  /** Chapters are numbered without them, unless there are already decks with the old numbers. */
+  number(book) { const excluded = this.excluded(book); let n = 0; if (!book.chapters.some(c => c.notes.length)) for (const c of book.chapters) c.number = c.key === ABOUT || excluded[c.key] ? 0 : ++n }
   /** Asks the AI, once, whether a book is read for its story or its facts and which sections to leave out. What the person has chosen stays. Until it's known, it's taken to be facts. */
   sort(book) {
     if (book.focus && book.excluded || !this.aiReady()) return
@@ -231,9 +247,7 @@ export class Engine extends EventEmitter {
         if (PROMPTS[data.focus]) book.focus ||= data.focus
         if (!book.excluded) {
           book.excluded = Object.fromEntries(data.exclude.map(n => sections[n - 1]).filter(Boolean).map(c => [c.key, true]))
-          // Chapters are numbered without them, unless there are already decks with the old numbers.
-          let n = 0
-          if (!book.chapters.some(c => c.notes.length)) for (const c of sections) c.number = book.excluded[c.key] ? 0 : ++n
+          this.number(book)
         }
         this.save(book)
       })
@@ -264,7 +278,15 @@ export class Engine extends EventEmitter {
   async look(id) {
     const book = this.book(id)
     this.sort(book)
-    const { epub } = await this.highlights(book), unweighed = book.chapters.filter(c => c.key !== ABOUT && c.density === undefined)      // added before chapters were weighed
+    const { epub } = await this.highlights(book)
+    // Added before sections that aren't in the table of contents were found. What's before one is shorter now.
+    epub.chapters.forEach((c, i) => {
+      if (!c.unlisted || book.chapters.some(o => o.key === c.key)) return
+      const at = book.chapters.findIndex(o => o.key === epub.chapters[i - 1].key)
+      if (at >= 0) Object.assign(book.chapters[at], weigh(epub.chapter(book.chapters[at].key).text))
+      book.chapters.splice(at + 1 || 1, 0, this.section(epub, c)); this.number(book); this.store.save(book)
+    })
+    const unweighed = book.chapters.filter(c => c.key !== ABOUT && c.density === undefined)      // added before chapters were weighed
     for (const c of unweighed) Object.assign(c, weigh(epub.chapter(c.key).text))
     if (unweighed.length) this.store.save(book)
     this.profile = await this.anki.profile()
@@ -289,7 +311,7 @@ export class Engine extends EventEmitter {
     if (this.jobs.has(at) || chapter.notes.some(n => this.correcting.has(n.id))) throw new Error('This chapter is still busy.')
     this.jobs.set(at, saying); this.problems.delete(at); this.changed()
     try { return await work(book, chapter) }
-    catch (e) { if (!e.kind && !e.offline) console.error(e); this.problems.set(at, e.message); return null }
+    catch (e) { if (!e.kind && !e.offline) console.error(e); this.problems.set(at, e); return null }
     finally { this.jobs.delete(at); if (this.books.has(id)) this.save(book); else this.changed() }
   }
   /** Whether a note was made from a highlight. One that's been given another color since its note was finished is there to be used again. */
@@ -317,25 +339,29 @@ export class Engine extends EventEmitter {
     }
     return added
   }
-  async ask(book, chapter, { task, schema, allowed, only, drafts, files = [...new Map((drafts || []).filter(d => d.attached).map(d => [d.attached.file, d.attached])).values()], ...more }) {
+  /** partly: gives the part of the chapter's words to send, from all of them and the highlights. across: the ideas about the whole book it's for, which rest on passages from several chapters. */
+  async ask(book, chapter, { task, schema, allowed, only, partly, across, drafts, files = [...new Map((drafts || []).filter(d => d.attached).map(d => [d.attached.file, d.attached])).values()], ...more }) {
     if (!this.aiReady()) throw new Error('Choose an AI in Settings first.')
     await this.sort(book)
-    const focus = book.focus || 'facts', truth = chapter.key === ABOUT ? truths.about : focus === 'story' ? truths.story : '', online = await this.askAnki()
+    across ||= drafts?.filter(d => d.from)
+    const whole = across?.length > 0 && (drafts || []).every(d => d.from)      // and nothing that's about the book itself
+    const focus = book.focus || 'facts', truth = chapter.key === ABOUT && !whole ? truths.about : focus === 'story' ? truths.story : '', online = await this.askAnki()
     const types = this.chosenTypes()
     if (!types.length) throw new Error(online ? 'Choose at least one card type in Settings.' : 'Open Anki once, with its AnkiConnect add-on, so I can learn your card types.')
     if (online) {
       this.known.examples = this.settings.style === 'none' ? [] : (await Promise.all(types.map(t => this.anki.examples(t.name, this.settings.style, EXAMPLES)))).flat()
       this.store.write('anki', this.known)
     }
-    const { epub, found } = await this.highlights(book), words = epub.chapter(chapter.key)
+    const { epub, found } = await this.highlights(book), words = epub.chapter(chapter.key), source = across?.length ? this.passages(book, epub, across) : undefined
     const used = chapter.notes.filter(n => !n.out)
     const highlights = !this.settings.highlights ? [] : (found.get(chapter.key) || []).filter(h => !only || only.has(h.id))
       .map(h => { const asked = this.asked(book, h); return { ...h, asked, note: this.instruction(h) === undefined ? h.note : '', meaning: asked !== undefined ? 'must' : used.some(n => this.from(n, h)) ? 'done' : this.meaning(book.source, h.color) } }).filter(h => h.meaning !== 'ignore').map((h, i) => ({ ...h, number: i + 1 }))
+    const text = source ? [source.text, whole ? '' : words.text].filter(Boolean).join('\n\n') : partly ? partly(words.text, highlights) : words.text
     const learned = [...book.learned.map(l => ({ ...l, here: true })), ...this.settings.learned.map(l => ({ ...l, here: false }))]
     const { data } = await this.ai.ask({
       ...this.settings.ai, schema: schema(allowed || types, !!truth), name: 'notes', maxTokens: 48000,
       messages: messages({
-        task: typeof task === 'function' ? task(focus) : task, truth, prompt: this.prompt(focus), changed: !!this.settings.prompts[focus], types: allowed || types, examples: this.known.examples || [], own: tidyRules(book.rules), rules: tidyRules(this.settings.rules), learned, book, chapter: chapter.title, text: words.text, highlights,
+        task: typeof task === 'function' ? task(focus, text !== words.text) : task, truth, prompt: this.prompt(focus), changed: !!this.settings.prompts[focus], types: allowed || types, examples: this.known.examples || [], own: tidyRules(book.rules), rules: tidyRules(this.settings.rules), learned, book, chapter: whole ? 'the whole book' : chapter.title, text, highlights,
         have: chapter.notes.flatMap(n => [n, ...n.update?.split || []]).filter(n => !n.out && !n.gone && !drafts?.some(d => d.id === n.id)), rejected: [...chapter.rejected, ...chapter.notes.filter(n => n.out && !n.anki || n.gone)],
         files: files.map(f => ({ ...f, data: this.store.attached(f.file).toString('base64') })), ...more, drafts: drafts?.map((d, i) => ({ ...d, number: i + 1, highlight: highlights.find(h => h.id === d.highlight)?.number || 0 })),
       }),
@@ -344,8 +370,8 @@ export class Engine extends EventEmitter {
     const place = fields => fields.map(f => ({ ...f, value: f.value.replace(/\[picture ?([^\]]*)\]/gi, (_, n) => /\.jpg$/.test(files[n - 1]?.file) ? `[picture:${files[n - 1].file}]` : '') }))
     const make = raw => {
       const fields = place(raw.fields)
-      const n = accept({ ...raw, fields }, allowed || types), h = highlights.find(h => h.number === raw.highlight)
-      return n && { id: randomUUID(), ...n, highlight: h?.id || '', color: h?.color || '', found: !!words.find(n.quote), out: false }
+      const n = accept({ ...raw, fields }, allowed || types), h = highlights.find(h => h.number === raw.highlight), within = n && source?.find(n.quote)
+      return n && { id: randomUUID(), ...n, highlight: h?.id || '', color: h?.color || '', found: !!(within || words.find(n.quote)), ...within && { in: within }, out: false }
     }
     return { data, make, place, learned, highlights }
   }
@@ -374,9 +400,10 @@ export class Engine extends EventEmitter {
   }
 
   amount(book) { return book.amount || this.settings.amount }
-  /** How many notes to suggest for a chapter: never fewer than the highlights that must become one. */
+  /** How many notes to suggest for a chapter, from the plan for its book if there is one: never fewer than the highlights that must become one. */
   suggested(book, chapter, focus = book.focus) {
-    const must = this.settings.highlights ? (this.seen.get(book.id)?.get(chapter.key) || []).filter(h => this.must(book, h)).length : 0
+    const must = this.settings.highlights ? (this.seen.get(book.id)?.get(chapter.key) || []).filter(h => this.must(book, h)).length : 0, planned = this.planned(book, chapter).length
+    if (planned || this.rated(chapter) && !chapter.notes.length) return this.count(Math.max(must, planned))
     return this.count(Math.max(must, suggest(chapter, focus === 'story', this.amount(book))))
   }
   checkPrompt(book) { if (book.focus === 'custom' && !book.rules.length) throw new Error('Write this book’s custom prompt in Book Settings first.') }
@@ -399,13 +426,160 @@ export class Engine extends EventEmitter {
     const { book: b, chapter: c } = this.chapter(id, key)
     this.checkPrompt(b)
     const number = focus => count ? this.count(count) : this.suggested(b, c, focus), n = number(b.focus)
-    const task = focus => focus === 'story' ? tasks.createStory(number(focus)) : tasks.create(number(focus))
+    const ideas = this.ranked(c).slice(0, n), more = count ? n - ideas.length : 0
+    const task = (focus, partly) => ideas.length ? tasks.planned(ideas.map(i => i.idea), { more, partly }) : focus === 'story' ? tasks.createStory(number(focus)) : tasks.create(number(focus))
     return this.job(id, key, `Writing ${n} ${n === 1 ? 'note' : 'notes'}…`, async (book, chapter) => {
-      const { data, make, highlights } = await this.ask(book, chapter, { task, schema: schemas.create }), notes = data.notes.map(make).filter(Boolean)
+      // Notes on ideas from the plan need only the paragraphs those come from, and the highlights that must become notes.
+      const partly = ideas.length && !more && ideas.every(i => i.at?.length) ? (text, highlights) => excerpt(text, [...ideas.flatMap(i => i.at), ...highlights.filter(h => h.meaning === 'must').flatMap(h => [paragraph(text, h.at[0]), paragraph(text, h.at[1])])]) : undefined
+      const { data, make, highlights } = await this.ask(book, chapter, { task, schema: schemas.create, partly }), notes = data.notes.map(make).filter(Boolean)
       if (!notes.length) throw new Error(data.notes.length ? 'The AI’s notes didn’t fit your card types. Try again.' : 'The AI found nothing more worth remembering in this chapter.')
       chapter.notes.push(...notes); this.follow(book, notes, highlights)
+      this.settle(book, chapter, ideas)
     })
   }
+
+  // MARK: a whole book
+
+  /** The chapters there can be a plan for. */
+  toPlan(book) { const excluded = this.excluded(book); return parts(book.chapters.filter(c => c.key !== ABOUT), c => excluded[c.key] && !c.notes.length) }
+  about(book) { return book.chapters.find(c => c.key === ABOUT) }
+  /** What there can still be notes about on the page about the book itself. */
+  aboutParts(book) { const { notes } = this.about(book); return Object.keys(PARTS).filter(p => !notes.some(n => !n.gone && n.part === p) && (p !== 'cover' || fs.existsSync(book.cover))) }
+  coverage(book) { return LEVELS.indexOf(this.amount(book)) + 1 }
+  /** Whether a chapter's ideas have been compared with the others. That's also when it gets its reason. */
+  rated(chapter) { return chapter.plan?.why !== undefined }
+  /** A chapter's ideas that haven't been used, the ones that matter most first. */
+  ranked(chapter) { return this.rated(chapter) ? chapter.plan.ideas.filter(i => !i.done).sort((a, b) => a.level - b.level) : [] }
+  /** The ones that become notes: as many as the person says, or those the coverage takes in. */
+  planned(book, chapter) { const l = this.ranked(chapter), upTo = this.coverage(book); return l.slice(0, chapter.plan?.count ?? l.filter(i => i.level <= upTo).length) }
+  /** These have become notes. What the person passed over is settled too, so only a wider coverage brings more. */
+  settle(book, chapter, ideas) { if (!chapter.plan?.ideas) return; const upTo = this.coverage(book); for (const i of chapter.plan.ideas) if (ideas.includes(i) || i.level <= upTo) i.done = true; delete chapter.plan.count }
+  /** The passages that ideas about the whole book rest on, and which chapter a quote from them is in. */
+  passages(book, epub, ideas) {
+    const from = new Map()
+    for (const { key, at } of ideas.flatMap(i => i.from)) if (at.length && book.chapters.some(c => c.key === key)) from.set(key, [...from.get(key) || [], ...at])
+    const l = [...from].map(([key, at]) => ({ key, words: epub.chapter(key), at }))
+    return { text: l.map(({ key, words, at }) => `From “${book.chapters.find(c => c.key === key).title}”:\n${excerpt(words.text, at, 0)}`).join('\n\n'), find: q => l.find(({ words }) => words.find(q))?.key }
+  }
+  /** Whether a chapter is to be read for the plan. One that has notes already isn't, unless they say so. */
+  unread(chapter) { return !chapter.plan?.ideas && !(chapter.plan?.off ?? chapter.notes.length > 0) }
+  /** What the plan went by. It's out of date if that has changed. */
+  basis(book) { return [PLANNER, book.focus || 'facts', ...tidyRules(book.rules)].join('\n') }
+  viewPlan(book) {
+    const l = this.toPlan(book), run = this.runs.get(book.id)
+    return {
+      doing: run?.doing || '', at: run?.at || 0, of: run?.of || 0, stopping: !!run?.stopping,
+      unread: l.filter(c => this.unread(c)).length, unrated: l.some(c => c.plan?.ideas && !this.rated(c)), old: l.some(c => this.ranked(c).length) && book.basis !== this.basis(book),
+      across: this.viewIdeas(book, this.about(book)),
+      about: this.aboutParts(book).map(part => ({ part, on: !this.about(book).plan?.off?.includes(part) })),
+      chapters: l.map(c => this.viewIdeas(book, c)),
+    }
+  }
+  viewIdeas(book, c) {
+    const now = this.planned(book, c)
+    return { key: c.key, read: !!c.plan?.ideas, on: c.plan?.ideas ? now.length > 0 : this.unread(c), count: now.length, why: c.plan?.why || '', ideas: (this.rated(c) ? c.plan.ideas : []).filter(i => !i.done).map(i => ({ idea: i.idea, chosen: now.includes(i) })) }
+  }
+  /** Takes a chapter into the plan or leaves it out, or sets how many notes it gets. Without a key it's every chapter. part: only this one, of what there can be notes about on the page about the book, or 'across' for the ideas about the whole book. */
+  pick(id, key, to, part) {
+    const book = this.book(id)
+    const a = this.about(book)
+    if (key === ABOUT && part !== 'across' || !key) { const l = part ? [part] : Object.keys(PARTS), rest = (a.plan?.off || []).filter(p => !l.includes(p)); a.plan = { ...a.plan, off: to ? rest : [...rest, ...l] } }
+    for (const c of [...a.plan?.ideas ? [a] : [], ...this.toPlan(book)]) if (!key || c.key === key && (c !== a || part === 'across')) {
+      c.plan ||= {}
+      if (!c.plan.ideas) c.plan.off = !to
+      else if (to === true) { delete c.plan.count; if (!this.planned(book, c).length) c.plan.count = 1 }
+      else c.plan.count = Math.min(this.ranked(c).length, Math.max(0, +to))
+    }
+    this.save(book)
+  }
+  /** Does something for each of a book's chapters, a few at a time, until it's done, they stop it, or something goes wrong that would for the rest too. That's thrown, for the person to see wherever they are. Otherwise it gives whether it got to the end. */
+  async run(book, doing, chapters, work, atOnce = AT_ONCE) {
+    const run = { doing, at: 0, of: chapters.length }, left = [...chapters], on = () => !run.stopping && !run.problem && this.books.get(book.id) === book
+    this.runs.set(book.id, run); this.changed()
+    const next = async () => { while (left.length && on()) {
+      const c = left.shift(), at = `${book.id} ${c.key}`
+      this.problems.delete(at)
+      await (async () => work(c))().catch(e => { if (!e.kind) console.error(e); this.problems.set(at, e) })
+      const e = this.problems.get(at); if (STOPS.includes(e?.kind) || e?.offline) { run.problem ||= e; this.problems.delete(at) }
+      run.at++; this.changed()
+    } }
+    await Promise.all(Array.from({ length: atOnce }, next))
+    run.doing = ''; this.changed()
+    if (run.problem) throw run.problem
+    return on()
+  }
+  free(id) { if (this.runs.get(id)?.doing) throw new Error('This book is still busy.') }
+  /** Lets the chapters that are being worked on finish, and starts no more. */
+  stop(id) { const run = this.runs.get(id); if (run) run.stopping = true; this.changed() }
+  /** Plans the chapters that are ticked and haven't been read. It can stop anywhere, and goes on from there the next time. again: starts over with the ones that have. */
+  async plan(id, again = false) {
+    const book = this.book(id)
+    this.free(id); this.checkPrompt(book)
+    if (!this.aiReady()) throw new Error('Choose an AI in Settings first.')
+    if (again) { const a = this.about(book); if (a.plan) for (const k of ['ideas', 'why', 'count']) delete a.plan[k]; for (const c of this.toPlan(book)) if (c.plan?.ideas) c.plan = this.ranked(c).length || !c.notes.length ? { off: c.plan.count === 0 } : {}; this.store.save(book) }
+    const reader = () => ({ own: tidyRules(book.rules), rules: tidyRules(this.settings.rules), learned: [...book.learned, ...this.settings.learned].map(l => l.rule) })
+    const keep = () => { if (this.books.get(id) === book) this.store.save(book) }
+    const ask = (schema, name, messages) => this.ai.ask({ ...this.settings.ai, schema, name, maxTokens: 48000, messages }).then(a => a.data)
+    const done = await this.run(book, 'Reading', this.toPlan(book).filter(c => this.unread(c)), async c => {
+      await this.sort(book); book.basis = this.basis(book)
+      const { epub, found } = await this.highlights(book), must = h => this.must(book, h)
+      const highlights = (this.settings.highlights ? found.get(c.key) || [] : []).filter(h => !c.notes.some(n => !n.out && this.from(n, h)))
+        .map(h => ({ ...h, asked: this.asked(book, h), note: this.instruction(h) === undefined ? h.note : '', meaning: must(h) ? 'must' : this.meaning(book.source, h.color) })).filter(h => h.meaning !== 'ignore').map((h, i) => ({ ...h, number: i + 1 }))
+      const text = epub.chapter(c.key).text, paragraphs = text.split('\n').length
+      const { ideas } = await ask(planSchemas.ideas, 'ideas', listIdeas({
+        ...reader(), book, chapter: c.title, text, highlights, prompt: this.prompt(book.focus || 'facts'), most: Math.max(highlights.filter(h => h.meaning === 'must').length, suggest(c, book.focus === 'story', 'extensive')),
+        have: c.notes.filter(n => !n.out && !n.gone), rejected: [...c.rejected, ...c.notes.filter(n => n.out || n.gone)],
+      }))
+      c.plan = { ideas: ideas.filter(i => i.idea.trim()).map(i => ({ idea: i.idea.trim(), at: i.paragraphs.filter(n => n > 0 && n <= paragraphs), ...highlights[i.highlight - 1]?.meaning === 'must' && { level: 0 } })) }
+      keep()
+    })
+    if (!done) return
+    const read = this.toPlan(book).filter(c => c.plan?.ideas)
+    if (read.every(c => this.rated(c))) return
+    await this.run(book, 'Comparing the chapters', [{ key: '' }], async () => {
+      const all = [], home = new Map()
+      const chapters = read.map(c => ({ title: c.title, words: c.words, ideas: c.plan.ideas.filter(i => !i.done).map(i => (home.set(i, c.key), { number: all.push(i), idea: i.idea, always: i.level === 0 })) }))
+      const data = await ask(planSchemas.rate, 'rate', rateIdeas({ ...reader(), book, chapters, most: ACROSS, have: book.chapters.flatMap(c => c.notes).filter(n => !n.out && !n.gone) }))
+      const level = new Map(data.ideas.map(i => [all[i.number - 1], i.level])), same = new Set()
+      for (const i of all) if (i.level !== 0) { const l = level.get(i) ?? LEVELS.length; if (l < 1) same.add(i); i.level = Math.min(LEVELS.length, Math.max(1, l)) }
+      for (const c of read) c.plan.ideas = c.plan.ideas.filter(i => !same.has(i))
+      read.forEach((c, i) => { c.plan.why = data.chapters.find(x => x.number === i + 1)?.why.trim() || c.plan.why || '' })
+      // They go with the notes about the book itself. Those that have become notes stay.
+      const a = this.about(book), from = l => [...new Set(l)].map(n => all[n - 1]).filter(Boolean).map(i => ({ key: home.get(i), at: i.at || [] }))
+      const across = data.across.map(i => ({ idea: i.idea.trim(), level: 1, from: from(i.from) })).filter(i => i.idea && new Set(i.from.map(f => f.key)).size > 1)
+      a.plan = { ...a.plan, why: '', ideas: [...(a.plan?.ideas || []).filter(i => i.done), ...across] }
+      keep()
+    })
+    const e = this.problems.get(`${id} `); if (e) { this.problems.delete(`${id} `); throw e }
+  }
+  /** Writes the notes that are planned, chapter by chapter. */
+  async createPlanned(id) {
+    const book = this.book(id)
+    this.free(id); this.checkPrompt(book)
+    const about = this.viewPlan(book).about.filter(p => p.on).map(p => p.part)
+    const itself = this.about(book), across = this.planned(book, itself)
+    await this.run(book, 'Writing notes', [...about.length || across.length ? [itself] : [], ...this.toPlan(book).filter(c => this.planned(book, c).length)], async c => {
+      if (c !== itself) return this.create(id, c.key)
+      if (about.length) await this.createAbout(id, about)
+      if (across.length && !this.problems.has(`${id} ${ABOUT}`)) await this.createAcross(id, across)
+    })
+  }
+  /** Writes notes from the ideas about the whole book. */
+  createAcross(id, ideas) {
+    return this.job(id, ABOUT, `Writing ${ideas.length} ${ideas.length === 1 ? 'note' : 'notes'}…`, async (book, chapter) => {
+      const { data, make } = await this.ask(book, chapter, { task: tasks.across(ideas.map(i => i.idea)), schema: schemas.create, across: ideas }), notes = data.notes.map(make).filter(Boolean)
+      if (!notes.length) throw new Error('The AI’s notes didn’t fit your card types. Try again.')
+      chapter.notes.push(...notes.map(n => ({ ...n, from: ideas.flatMap(i => i.from) }))); this.settle(book, chapter, ideas)
+    })
+  }
+  /** Sends every draft in the book to Anki, except those that are skipped. */
+  async importBook(id) {
+    const book = this.book(id)
+    this.free(id)
+    if (!await this.askAnki()) await this.anki.call('version')      // for its explanation of what's wrong
+    await this.run(book, 'Adding to Anki', book.chapters.filter(c => c.notes.some(n => !n.anki && !n.out)), c => this.import(id, c.key), 1)
+  }
+
   /** Keeps pictures (as JPEG) and PDFs to make notes from, with what's suggested for a chapter. files: [{ name, data }], in base64. */
   attach(id, key, files) {
     const { book, chapter } = this.chapter(id, key), new_ = files.map(({ name, data }) => ({ name, bytes: Buffer.from(data, 'base64') }))
@@ -437,6 +611,7 @@ export class Engine extends EventEmitter {
       const notes = data.notes.map(raw => { const n = make(raw); return n && { ...n, part: raw.part } }).filter(n => n && parts.includes(n.part))
       if (!notes.length) throw new Error('The AI’s notes didn’t fit your card types. Try again.')
       chapter.notes.push(...notes)
+      chapter.plan = { ...chapter.plan, off: [...new Set([...chapter.plan?.off || [], ...notes.map(n => n.part)])] }      // so one they delete isn't planned again
     })
   }
   /** Does what the person says to the drafts, and remembers it for this book, for all books, or not at all. */
@@ -447,7 +622,7 @@ export class Engine extends EventEmitter {
       const drafts = chapter.notes.filter(n => !n.anki && !n.out)
       const { data, make, learned } = await this.ask(book, chapter, { task: tasks.revise, schema: schemas.revise, drafts, feedback: text })
       const swap = new Map(), added = []
-      for (const raw of data.notes) { const n = make(raw), old = drafts[raw.replaces - 1]; if (n) old ? swap.set(old.id, [...(swap.get(old.id) || []), { ...n, part: old.part, attached: old.attached }]) : added.push(n) }
+      for (const raw of data.notes) { const n = make(raw), old = drafts[raw.replaces - 1]; if (n) old ? swap.set(old.id, [...(swap.get(old.id) || []), { ...n, part: old.part, from: old.from, attached: old.attached }]) : added.push(n) }
       const gone = new Set(data.drop.map(n => drafts[n - 1]?.id).filter(Boolean))
       this.turnDown(chapter, drafts.filter(d => gone.has(d.id) || swap.has(d.id)))
       chapter.notes = [...chapter.notes.flatMap(n => swap.get(n.id) || (gone.has(n.id) ? [] : [n])), ...added]
@@ -473,7 +648,7 @@ export class Engine extends EventEmitter {
       if (n.anki) { await this.fix(book, chapter, n, scope, here); return }
       const before = { type: n.type, fields: n.fields }
       const { data, make, learned } = await this.ask(book, chapter, { task: tasks.correct, schema: schemas.correct, drafts: [n], feedback: n.said })
-      const now = data.notes.map(make).filter(Boolean).map((m, i) => ({ ...m, id: i ? m.id : n.id, part: n.part, attached: n.attached, highlight: m.highlight || n.highlight, color: m.color || n.color }))
+      const now = data.notes.map(make).filter(Boolean).map((m, i) => ({ ...m, id: i ? m.id : n.id, part: n.part, from: n.from, attached: n.attached, highlight: m.highlight || n.highlight, color: m.color || n.color }))
       if (!here()) return
       if (data.notes.length && !now.length) throw new Error('The AI’s new version didn’t fit your card types. Try again.')
       const lesson = this.remember(book, scope, data, learned, { said: n.said, before, after: now.map(({ type, fields }) => ({ type, fields })) })
@@ -498,7 +673,7 @@ export class Engine extends EventEmitter {
     }
     if (!cardCount(next, now)) throw new Error('The AI’s new version didn’t fit its card type. Try again.')
     const another = next.name !== n.type, fields = another ? filled(now) : Object.fromEntries(next.fields.map(k => [k, now[k] || '']).filter(([k, v]) => v !== (n.fields[k] || ''))), changed = another || Object.keys(fields).length > 0
-    const more = data.notes.map(make).filter(Boolean).map(m => ({ ...m, part: n.part, attached: n.attached, highlight: m.highlight || n.highlight, color: m.color || n.color }))
+    const more = data.notes.map(make).filter(Boolean).map(m => ({ ...m, part: n.part, from: n.from, attached: n.attached, highlight: m.highlight || n.highlight, color: m.color || n.color }))
     const lesson = this.remember(book, scope, data, learned, { said, before: { type: n.type, fields: n.fields }, after: [{ type: next.name, fields: filled(now) }, ...more.map(({ type, fields }) => ({ type, fields }))] })
     if (!changed && !more.length && !n.update && !lesson?.rule) throw new Error('The AI didn’t change anything. Say what it should be instead, or use Edit in Anki to change or delete it yourself.')
     if (changed || more.length) n.update = { ...another && { type: next.name }, fields, split: more }; else delete n.update
@@ -538,7 +713,7 @@ export class Engine extends EventEmitter {
       const old = this.draft(chapter, note), { data, make } = await this.ask(book, chapter, { task: tasks.convert(name), schema: schemas.convert, allowed: [type], drafts: [old] })
       const n = data.notes.map(make).find(Boolean)
       if (!n) throw new Error('The AI couldn’t rewrite that one. Try again.')
-      chapter.notes = chapter.notes.map(o => o === old ? { ...n, id: old.id, part: old.part, attached: old.attached, highlight: old.highlight, color: old.color } : o)
+      chapter.notes = chapter.notes.map(o => o === old ? { ...n, id: old.id, part: old.part, from: old.from, attached: old.attached, highlight: old.highlight, color: old.color } : o)
     })
   }
   turnDown(chapter, notes) { chapter.rejected = [...chapter.rejected, ...notes.map(n => ({ type: n.type, fields: n.fields, highlight: n.highlight, color: n.color }))].slice(-TURNED_DOWN_KEPT) }
@@ -563,6 +738,12 @@ export class Engine extends EventEmitter {
     this.profile = await this.anki.profile()
     if (this.profile && n.profile !== this.profile) throw new Error(`That note is in another Anki profile, “${n.profile}”.`)
     return { book, chapter, n }
+  }
+  /** Deletes a note here and in Anki. It's back if that's undone in Anki, and until then the AI doesn't write it again. */
+  async deleteInAnki(id, key, note) {
+    const { book, n } = await this.inAnki(id, key, note)
+    if (this.correcting.has(note)) throw new Error('That note is still being changed.')
+    await this.anki.delete(n.anki); n.gone = true; this.save(book)
   }
   /** Shows a note in Anki's own window, where the person can change or delete it themselves. */
   async showInAnki(id, key, note) {
@@ -633,7 +814,7 @@ export class Engine extends EventEmitter {
           if (!state) this.sent.delete(book.id)
           const { epub, found } = await this.highlights(book)
           const all = book.chapters.flatMap(c => c.notes.filter(n => n.anki))
-          const marks = book.chapters.flatMap(c => { const l = found.get(c.key) || []; return this.marks(epub.chapter(c.key), l, all.filter(n => c.notes.includes(n) || l.some(h => h.id === n.highlight)), notes) })
+          const marks = book.chapters.flatMap(c => { const l = found.get(c.key) || []; return this.marks(epub.chapter(c.key), l, all.filter(n => c.notes.includes(n) || n.in === c.key || l.some(h => h.id === n.highlight)), notes) })
           if (!await source.mark(book.ref, marks, this.settings.markColor)) continue
           this.sent.set(book.id, new Set(notes.map(n => n.id)))
           state = await source.settle(book.ref)

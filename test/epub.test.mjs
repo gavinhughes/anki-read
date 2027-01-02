@@ -26,3 +26,7 @@ test('a passage is found despite typed quotes and formatting, and its address le
   assert.equal(c.at('epubcfi(/6/99!/4)'), null); assert.equal(c.at('nonsense'), null)
 })
 test('a passage across two files has no address', () => { const c = chapter('Lights'); assert.equal(c.cfi([0, c.text.length]), null) })
+test('a preface that isn’t in the table of contents is found, and the page with the copyright notice isn’t the list of contents', () => {
+  const b = new Epub(epub(true)); assert.deepEqual(b.chapters.slice(0, 3).map(c => [c.title, c.number]), [['Copyright', 0], ['Preface', 1], ['Tides', 2]])
+  assert.equal(b.chapter(b.chapters[0].key).text, 'All rights reserved.'); assert.equal(b.chapter(b.chapters[1].key).text, 'Preface\nThe sea is old.'); assert.equal(b.chapter('about').text, 'All rights reserved.')
+})

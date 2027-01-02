@@ -1,0 +1,1 @@
+**shortcut**: opens the note you’re reviewing in Anki Read, like the button. Write it like `Shift+R` or `Ctrl+Alt+R`, where `Ctrl` is the Command key on a Mac, or leave it empty (`""`) for none. It changes the next time you start reviewing.

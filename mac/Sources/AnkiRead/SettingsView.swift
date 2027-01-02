@@ -99,10 +99,10 @@ private struct CardsTab: View {
     @State private var deck = ""
     var body: some View {
         Form {
-            AmountSection(amount: state.settings.amount) { model.save(["amount": $0]) }
+            CoverageSection(amount: state.settings.amount) { model.save(["amount": $0]) }
             Section {
                 TextField("Deck", text: $deck).onSubmit { model.save(["deck": deck]) }
-            } footer: { Text("Press Return to save the deck. {app}, {book}, {author}, {number} and {chapter} are filled in, and :: starts a deck inside another.").footer() }
+            } footer: { Text("For books that don’t have notes in Anki yet. To rename a deck you already have, rename it in Anki.\n\n{app}, {book}, {author}, {number} and {chapter} are filled in, and :: starts a deck inside another. Press Return to save.").footer() }
             Section {
                 Picker("Learn my style from", selection: Binding(get: { state.settings.style }, set: { model.save(["style": $0]) })) {
                     Text("All my notes").tag(""); Text("Nothing").tag("none"); Divider()
@@ -112,7 +112,7 @@ private struct CardsTab: View {
             Section {
                 if model.addon == .current { Label("Installed", systemImage: "checkmark.circle.fill").foregroundStyle(.secondary) }
                 else { Button(model.addon == .old ? "Update in Anki…" : "Add to Anki…") { Task { await model.installAddon() } } }
-            } header: { Text("Add-on for Anki") } footer: { Text("Puts an Anki Read button beside Edit when you review a note from here. If a card is wrong, the button brings you to it, so you can say what’s wrong and send the new version back.\(model.addon == .current ? "" : " Anki asks before it installs it. Then restart Anki.")").footer() }
+            } header: { Text("Add-on for Anki") } footer: { Text("Puts an Anki Read button beside Edit when you review a note from here, with the shortcut Shift+R. If a card is wrong, the button brings you to it, so you can say what’s wrong and send the new version back.\(model.addon == .current ? "" : " Anki asks before it installs it. Then restart Anki.")").footer() }
             Section {
                 Toggle("Choose for me", isOn: Binding(get: { state.settings.auto }, set: { model.save(["types": $0 ? NSNull() : state.settings.types as Any]) }))
                 if state.anki.types.isEmpty { Text("Open Anki to see your card types.").foregroundStyle(.secondary) }
@@ -134,13 +134,33 @@ extension View {
     }
 }
 
-/// How many notes to suggest, and what the suggestion goes by. For every book, or for one.
-struct AmountSection: View {
+/// How much of a book becomes notes, for every book or for one.
+struct CoverageSection: View {
     var amount: String, save: (String) -> Void
     var body: some View {
         Section {
-            Picker("Card generation preference", selection: Binding(get: { amount }, set: save)) { Text("Few").tag("few"); Text("Standard").tag("standard"); Text("Many").tag("many") }.pickerStyle(.radioGroup)
-        } footer: { Text("You’re suggested a number of notes for each chapter, from its length and its information density: how many different names, numbers and specialized words it has for its length. A short chapter with little information gets a few, and a long, dense one gets many. Fiction gets fewer. Few halves the suggestion, Many doubles it, and you can change the number in each chapter.").footer() }
+            CoverageSlider(amount: amount, save: save).padding(.vertical, 4)
+        } header: { Text("Coverage") } footer: { Text("How much of a book becomes notes. Each chapter’s suggestion also goes by its length and its information density: how many different names, numbers and specialized words it has for its length. Fiction gets fewer. Once you’ve planned the whole book, it goes by the plan instead. You can always change the number in each chapter.").footer() }
+    }
+}
+
+/// From the gist to everything, in five steps with their names below.
+struct CoverageSlider: View {
+    var amount: String, save: (String) -> Void
+    private static let steps = [("gist", "Gist", "Only the few ideas the book is about"), ("light", "Light", "The main arguments and turning points"), ("standard", "Standard", "What a careful reader would want to keep"), ("detailed", "Detailed", "The details that support them too"), ("extensive", "Extensive", "Everything worth remembering, down to small facts")]
+    private var at: Int { Self.steps.firstIndex { $0.0 == amount } ?? 2 }
+    var body: some View {
+        VStack(spacing: 2) {
+            // Each name has a fifth of the width, and the slider runs from the middle of the first to the middle of the last.
+            GeometryReader { g in
+                Slider(value: Binding(get: { Double(at) }, set: { let new = Self.steps[Int($0.rounded())].0; if new != amount { save(new) } }), in: 0...4, step: 1) { Text("Coverage") }.labelsHidden()
+                    .accessibilityValue(Self.steps[at].1).padding(.horizontal, g.size.width / 10 - 10).frame(maxHeight: .infinity)
+            }.frame(height: 24)
+            HStack(spacing: 0) { ForEach(Self.steps.indices, id: \.self) { i in
+                Button { save(Self.steps[i].0) } label: { Text(Self.steps[i].1).fontWeight(i == at ? .semibold : .regular).foregroundStyle(i == at ? .primary : .secondary).frame(maxWidth: .infinity).contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityHidden(true)
+            } }
+            Text(Self.steps[at].2).font(.callout).foregroundStyle(.secondary).padding(.top, 8)
+        }
     }
 }
 
@@ -159,6 +179,8 @@ private struct PromptTab: View {
 }
 /// A place to write a prompt, which can be put back to the usual one if there is one.
 struct PromptEditor: View {
+    /// Shown while it’s empty, and below it.
+    var prompt = "", about = ""
     var saved: String, usual: String? = nil, lines: ClosedRange<Int>, save: (String) -> Void
     @State private var text: String?
     @State private var unsaved = false
@@ -166,9 +188,9 @@ struct PromptEditor: View {
     private var shown: String { text ?? saved }
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            TextArea(label: "Prompt", text: Binding(get: { shown }, set: { change($0) }), lines: lines).textBox()
+            TextArea(prompt: prompt, label: "Prompt", text: Binding(get: { shown }, set: { change($0) }), lines: lines).textBox()
             HStack {
-                Text("Changes are saved as you type.").foregroundStyle(.secondary)
+                Text((about.isEmpty ? "" : about + " ") + "Changes are saved as you type.").foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Spacer()
                 if usual != nil { Button("Restore Default") { restoring = true }.disabled(shown == usual) }
             }

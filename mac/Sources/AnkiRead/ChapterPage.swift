@@ -14,7 +14,8 @@ struct ChapterPage: View {
             model.arrived = nil
             if chapter.inAnki.contains(where: { $0.id == new }) { showAnki = true }
             Task { withAnimation { page.scrollTo(new, anchor: .top) } }      // once it's there to scroll to
-        } }
+        }.onChange(of: model.card) { _, now in if model.onCards, let now { withAnimation { page.scrollTo(now) } } } }
+        .background { CardKeys(notes: chapter.drafts + (showAnki ? chapter.inAnki : [])) }
     }
     private var scroll: some View {
         ScrollView {
@@ -76,7 +77,10 @@ struct ChapterPage: View {
     }
 }
 
-private struct Working: View {
+/// What a note about the book itself can be about.
+let aboutParts = ["cover": "Book cover", "authors": "Authors", "date": "Publication date"]
+
+struct Working: View {
     var text: String
     var body: some View { HStack(spacing: 8) { ProgressView().controlSize(.small); Text(text).foregroundStyle(.secondary) } }
 }
@@ -95,7 +99,7 @@ struct Banner<Action: View>: View {
 }
 extension Banner where Action == EmptyView { init(symbol: String, text: String) { self.init(symbol: symbol, text: text) { EmptyView() } } }
 
-private struct AnkiBanner: View {
+struct AnkiBanner: View {
     @Environment(AppModel.self) private var model
     @State private var opening = false
     var body: some View {
@@ -110,7 +114,7 @@ private struct CreateControl: View {
     var book: Book, chapter: Chapter, first: Bool
     @Environment(AppModel.self) private var model
     @State private var count: Int?
-    private var usual: Int { first ? chapter.suggested : (chapter.suggested + 1) / 2 }
+    private var usual: Int { first || chapter.planned > 0 ? chapter.suggested : (chapter.suggested + 1) / 2 }
     private var length: String { chapter.words < 3000 ? "short" : chapter.words < 9000 ? "medium-length" : "long" }
     var body: some View {
         let n = count ?? usual
@@ -123,7 +127,9 @@ private struct CreateControl: View {
             }.fixedSize()
             if first { button.buttonStyle(.borderedProminent).controlSize(.large) } else { button }
         }
-        if first, let d = chapter.density { Text("Suggested: \(chapter.suggested), for a \(length) chapter with \(d) information density").font(.callout).foregroundStyle(.secondary) }
+        if first, let why = book.plan.chapters.first(where: { $0.key == chapter.key && $0.read && !book.plan.unrated })?.why {
+            Text("From your plan for the whole book" + (why.isEmpty ? "" : ": \(why)")).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+        } else if first, let d = chapter.density { Text("Suggested: \(chapter.suggested), for a \(length) chapter with \(d) information density").font(.callout).foregroundStyle(.secondary) }
         if model.state?.ready == true, model.state?.settings.ai.way == "chatgpt" {
             HStack(spacing: 4) { Text("Using ChatGPT plan."); Link("Manage usage", destination: chatGPTUsage) }.font(.caption).foregroundStyle(.secondary)
         }
@@ -149,8 +155,7 @@ private struct AboutControl: View {
                 Toggle(isOn: Binding(get: { made.contains(p) || picked.contains(p) }, set: { if $0 { picked.insert(p) } else { picked.remove(p) } })) {
                     switch p {
                     case "cover": HStack(spacing: 12) { Text("Book cover"); Cover(path: book.cover, height: 110) }
-                    case "authors": Text("Authors")
-                    default: Text("Publication date")
+                    default: Text(aboutParts[p] ?? "")
                     }
                 }.toggleStyle(.checkbox).disabled(made.contains(p) || !chapter.busy.isEmpty)
             }
@@ -259,6 +264,32 @@ struct NoteCard: View {
     private var type: AppState.AnkiInfo.CardType? { model.type(note.type) }
     private var order: [String] { type?.fields ?? note.fields.keys.sorted() }
 
+    private var here: Bool { model.onCards && model.card == note.id }
+    private var idle: Bool { !note.busy && chapter.busy.isEmpty }
+    // What can be done with it now.
+    private var canComment: Bool { idle && !note.out && editing != note.id }
+    private var canEdit: Bool { draft ? idle && !note.out && editing == nil : !noAnki }
+    private var canSkip: Bool { draft && idle && editing != note.id }
+    private var canDelete: Bool { draft ? canSkip : idle && !noAnki && !sending }
+    private var canAdd: Bool { draft && idle && !note.out && !noAnki && editing != note.id }
+    private func press(_ act: CardKey.Act) {
+        switch act {
+        case .edit: if canEdit { edit() }
+        case .comment: if canComment { if typed == nil { talk() } else { focused = true } }      // what you've started to write stays
+        case .passage: showSource()
+        case .skip: if canSkip { skip() }
+        case .add: if canAdd { add() }
+        case .delete: if canDelete { deleting = true }
+        case .close: passage = false
+        }
+    }
+    private func edit() { if draft { fields = [:]; editing = note.id } else { Task { await model.editInAnki(book, chapter, note) } } }
+    private func talk() { if typed == nil { model.feedback[note.id] = ""; focused = true } else { cancel() } }
+    private func skip() { model.does("leaveOut", book.id, chapter.key, note.id, !note.out) }
+    /// The passage it comes from, or what you attached.
+    private func showSource() {
+        if note.found || note.attached?.picture == true { passage.toggle() } else if let a = note.attached { NSWorkspace.shared.open(URL(filePath: "\(folder)/\(a.file)")) }
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             top
@@ -270,14 +301,19 @@ struct NoteCard: View {
             if let d = note.moved { Label("In \(d)", systemImage: "tray").labelStyle(.tight).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).help("You moved this note in Anki") }
         }
         .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+        .background(here ? Color.accentColor.opacity(0.07) : .clear, in: RoundedRectangle(cornerRadius: 10))
         .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
-        .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(.separator) }
         .opacity(note.out ? 0.45 : 1)
+        .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(here ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.separator), lineWidth: here ? 2 : 1).opacity(note.out && !here ? 0.45 : 1) }
+        .contentShape(Rectangle()).onTapGesture { if editing != note.id, typed == nil { model.focus(note) } }
+        .onChange(of: model.cardKey) { _, k in if let k, k.note == note.id { press(k.act) } }
+        .onChange(of: here) { _, now in if !now { passage = false } }
+        .onChange(of: editing) { old, now in if old == note.id, now == nil { model.focus(note) } }
         .onChange(of: note.update) { _, new in keep = false; if new != nil { model.arrived = note.id } }      // so its button is in view
         .onChange(of: model.commenting, initial: true) { _, id in if id == note.id { model.commenting = nil; focused = true } }
-        .confirmationDialog("Delete this note?", isPresented: $deleting) {
-            Button("Delete", role: .destructive) { model.feedback[note.id] = nil; model.does("deleteDraft", book.id, chapter.key, note.id) }
-        } message: { Text("You can’t undo this. The AI won’t write it again.") }
+        .confirmationDialog(draft ? "Delete this note?" : "Delete this note here and in Anki?", isPresented: $deleting) {
+            Button("Delete", role: .destructive) { model.feedback[note.id] = nil; model.does(draft ? "deleteDraft" : "deleteInAnki", book.id, chapter.key, note.id) }
+        } message: { Text(draft ? "You can’t undo this. The AI won’t write it again." : "Its review history goes with it. To get it back, choose Edit > Undo in Anki right afterwards. The AI won’t write it again.") }
     }
     private var top: some View {
         HStack(spacing: 8) {
@@ -306,30 +342,31 @@ struct NoteCard: View {
     }
     /// Always with its name, so it isn't missed.
     @ViewBuilder private func addOne(_ name: String) -> some View {
-        if draft, editing != note.id { Button(action: add) { Label(name, systemImage: "plus.circle").labelStyle(.tight).fixedSize() }.foregroundStyle(Color.accentColor).help("Add only this note to Anki").disabled(noAnki || note.out || note.busy || !chapter.busy.isEmpty) }
+        if draft, editing != note.id { Button(action: add) { Label(name, systemImage: "plus.circle").labelStyle(.tight).fixedSize() }.foregroundStyle(Color.accentColor).help("Add only this note to Anki (A)").disabled(!canAdd) }
     }
     /// With their names where there's room.
     private var actions: some View {
         HStack(spacing: 10) {
             if note.found {
-                Button { passage.toggle() } label: { Label("Passage", systemImage: "text.quote") }.help("Show the passage it comes from")
+                Button(action: showSource) { Label("Passage", systemImage: "text.quote") }.help("Show the passage it comes from (Space or P)")
                     .popover(isPresented: $passage) { Text(note.quote).font(.system(.body, design: .serif)).textSelection(.enabled).padding(16).frame(width: 340).fixedSize(horizontal: false, vertical: true) }
             } else if let a = note.attached {
                 if a.picture {
-                    Button { passage.toggle() } label: { Label("Picture", systemImage: "photo") }.help("Show the picture it comes from")
+                    Button(action: showSource) { Label("Picture", systemImage: "photo") }.help("Show the picture it comes from (Space or P)")
                         .popover(isPresented: $passage) { if let i = NSImage(contentsOfFile: "\(folder)/\(a.file)") { Image(nsImage: i).resizable().scaledToFit().frame(maxWidth: 480, maxHeight: 480).padding(12) } }
-                } else { Button { NSWorkspace.shared.open(URL(filePath: "\(folder)/\(a.file)")) } label: { Label("PDF", systemImage: "doc.richtext") }.help("Open \(a.name), which it comes from") }
+                } else { Button(action: showSource) { Label("PDF", systemImage: "doc.richtext") }.help("Open \(a.name), which it comes from (Space or P)") }
             } else if !chapter.about { Label("Check this one", systemImage: "questionmark.circle").labelStyle(.tight).foregroundStyle(.orange).help(note.quote.isEmpty ? "The chapter doesn’t say this. The AI wrote it from what it knows." : "The AI’s supporting quote isn’t in the chapter word for word.") }
             if !note.out, editing != note.id {
-                Button { if typed == nil { model.feedback[note.id] = ""; focused = true } else { cancel() } } label: { Label("Comment", systemImage: "text.bubble") }.help("Tell the AI what’s wrong with this note").disabled(!chapter.busy.isEmpty || note.busy)
+                Button(action: talk) { Label("Comment", systemImage: "text.bubble") }.help("Tell the AI what’s wrong with this note (Return or C)").disabled(!canComment)
             }
             if !draft {
-                Button { Task { await model.editInAnki(book, chapter, note) } } label: { Label("Edit in Anki", systemImage: "pencil") }.help("Open this note in Anki, to change or delete it there. Changes show here when you come back.").disabled(model.state?.anki.profile.isEmpty != false)
+                Button(action: edit) { Label("Edit in Anki", systemImage: "pencil") }.help("Open this note in Anki, to change it there. Changes show here when you come back. (E)").disabled(!canEdit)
+                Button { deleting = true } label: { Label("Delete", systemImage: "trash") }.help("Delete this note here and in Anki (Delete)").disabled(!canDelete)
             }
             if draft, editing != note.id {
-                Button { fields = [:]; editing = note.id } label: { Label("Edit", systemImage: "pencil") }.help("Change the words yourself").disabled(editing != nil || note.out || note.busy || !chapter.busy.isEmpty)
-                Button { model.does("leaveOut", book.id, chapter.key, note.id, !note.out) } label: { note.out ? Label("Put Back", systemImage: "arrow.uturn.backward") : Label("Skip", systemImage: "minus.circle") }.help(note.out ? "Put it back" : "Don’t add this note to Anki. You can put it back until you add the others.").disabled(note.busy || !chapter.busy.isEmpty)
-                Button { deleting = true } label: { Label("Delete", systemImage: "trash") }.help("Delete this note").disabled(note.busy || !chapter.busy.isEmpty)
+                Button(action: edit) { Label("Edit", systemImage: "pencil") }.help("Change the words yourself (E)").disabled(!canEdit)
+                Button(action: skip) { note.out ? Label("Put Back", systemImage: "arrow.uturn.backward") : Label("Skip", systemImage: "minus.circle") }.help(note.out ? "Put it back (S)" : "Don’t add this note to Anki. You can put it back until you add the others. (S)").disabled(!canSkip)
+                Button { deleting = true } label: { Label("Delete", systemImage: "trash") }.help("Delete this note (Delete)").disabled(!canDelete)
             }
         }.fixedSize()
     }
@@ -385,17 +422,17 @@ struct NoteCard: View {
                 HStack { ScopePicker(scope: $scope); Spacer(minLength: 0); Button("Cancel", action: cancel).buttonStyle(.borderless) }
                 ScopePicker(scope: $scope)
             }
-        }
+        }.onKeyPress(.escape) { cancel(); return .handled }
     }
     private var ready: Bool { chapter.busy.isEmpty && model.state?.ready == true && typed?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false }
     private func send() {
         guard ready, let said = typed else { return }
         model.does("correct", book.id, chapter.key, note.id, said, scope)
-        model.feedback[note.id] = nil
+        model.feedback[note.id] = nil; model.focus(note)
     }
     private func cancel() {
         if note.said != nil { model.does("correct", book.id, chapter.key, note.id, "", "once") }
-        model.feedback[note.id] = nil
+        model.feedback[note.id] = nil; model.focus(note)
     }
     private var editor: some View {
         VStack(alignment: .leading, spacing: 10) {

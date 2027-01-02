@@ -9,16 +9,18 @@ A Mac app that turns the chapters you read into [Anki](https://apps.ankiweb.net)
 - **Instructions as you read.** Start a note on a highlight with `ar:` and say what you want, such as `ar: make this a cloze`. The passage becomes a note made that way, whatever its color. You can choose another start than `ar:` in Settings.
 - **Room for second thoughts.** Go back to a chapter and highlight more in blue, and one button writes notes from just those. Or type what else you want to remember in the sidebar, paste a screenshot, or drop in pictures and PDFs, and they become notes too. A picture goes on the card when the question needs it.
 - **Your say.** Edit a draft, add it to Anki by itself, skip it, delete it, rewrite it as another card type, or ask for more. Notes already in Anki open there with one click. Tell the AI what to change ("nothing in Latin") and it remembers, for this book or for every book. What it has learned is in a window of its own, where you can reword it or delete it. What you wrote yourself always comes first, and it never changes that.
-- **Fix a card while you review.** With the add-on, an Anki Read button sits beside Edit when you review a note from here. It opens the note in Anki Read. Say what's wrong, look over the new version, and send it back, along with any notes it was split into. You can ask for another card type too, and choose whether the card keeps its review history. You're then back in Anki, where the card keeps its place in your reviews. The AI learns from what you said.
+- **No mouse needed.** Tab goes from your books to the chapters to the cards, and the arrow keys or J and K move up and down. On a card, press Return to comment, Space to see its passage, E to edit, S to skip, A to add it to Anki or Delete to delete it.
+- **Fix a card while you review.** With the add-on, an Anki Read button sits beside Edit when you review a note from here. Click it or press Shift+R, which you can change in the add-on’s settings. It opens the note in Anki Read. Say what's wrong, look over the new version, and send it back, along with any notes it was split into. You can ask for another card type too, and choose whether the card keeps its review history. You're then back in Anki, where the card keeps its place in your reviews. The AI learns from what you said.
 - **Backed by the book.** Each note shows the passage it comes from.
-- **As many notes as the chapter deserves.** It suggests a number for each chapter from its length and its information density: how many different names, numbers and specialized words it has for its length. Choose few, standard or many for every book or for one, and change the number in any chapter.
+- **A whole book at once.** For a book you've read before, or to get ahead: the AI reads the chapters you choose and plans what's worth remembering from the whole book. Each chapter gets a number of notes and a reason, and one that's only filler gets none. It adds a few ideas that build over several chapters, which no chapter says by itself. Change the coverage, a chapter's number, or what you want from the book, and only then are the notes written. If your plan reaches its limit, it goes on later from where it stopped.
+- **As many notes as the chapter deserves.** It suggests a number for each chapter from its length and its information density: how many different names, numbers and specialized words it has for its length. Choose the coverage for every book or for one, in five steps from the gist to everything, and change the number in any chapter.
 - **Fiction and nonfiction.** For fiction you get a few notes on the gist of each chapter, and any that offer a real fact say whether the AI can confirm it. For nonfiction you get facts, ideas and causes. The AI picks which, and leaves out sections like the index. You can change both, and give any book a custom prompt of its own.
 - **The book itself.** Notes on who wrote it, when it was first published, and its cover.
 - **Good cards by default.** The prompts follow well-known advice for writing Anki cards. You can read and change them in Settings.
 - **Progress you can see.** Passages turn purple in your book once they're in Anki. Pick another color, or turn it off.
 - **The AI you already have.** Your ChatGPT, Claude or Google plan, or an OpenRouter key.
 
-Each chapter gets a deck of its own, `Readest::Book::01 Chapter` unless you change it. Rename or move decks in Anki as you like, and new notes follow. A note you move to another deck says where it is, and one you delete in Anki is gone here too.
+Each chapter gets a deck of its own, `Readest::Book::01 Chapter` unless you choose another pattern for your next books in Settings. Rename or move decks in Anki as you like, and new notes follow, for that book and for the next ones. Call `Readest` `_Readest`, say, to have it above the decks that start with a letter. A note you move to another deck says where it is, and one you delete in Anki is gone here too. Deleting it here deletes it in Anki. To find a note, search all of a book’s notes at once (⌘F).
 
 ## Get it
 
@@ -31,6 +33,8 @@ Each chapter gets a deck of its own, `Readest::Book::01 Chapter` unless you chan
 5. In Anki Read, open Settings (⌘,) and choose your AI.
 6. Press ⌘N to add a book from Readest, pick a chapter you've read, and press Create.
 7. If you want the button that opens a card in Anki Read while you review, choose Settings > Cards > Add to Anki, then restart Anki.
+
+When there’s a new version, Anki Read says so as it opens. To find out, it asks GitHub for the number of the latest release, and sends nothing about you or your books.
 
 To update, download it again and replace the app. Your drafts and settings stay. This is an early version, so if something doesn't work, please [open an issue](https://github.com/gavinhughes/anki-read/issues). [All versions](https://github.com/gavinhughes/anki-read/releases)
 
@@ -82,6 +86,7 @@ The app in `mac/` is only the screens. It runs the engine, `main.mjs`, with the 
 | File | What it does |
 |---|---|
 | `engine/amount.mjs` | How many notes to suggest for a chapter |
+| `engine/plan.mjs` | Planning a whole book: what the AI is asked, and which chapters are in it |
 | `engine/engine.mjs` | Books, drafts, rules and settings |
 | `engine/cards.mjs` | What the AI is asked, and what's accepted from it |
 | `engine/prompt.mjs` | The default prompts: how notes should be written |

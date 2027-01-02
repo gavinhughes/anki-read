@@ -20,7 +20,7 @@ struct BookSettings: View {
                 PromptEditor(saved: book.rules.joined(separator: "\n"), lines: 4...20) { model.does("saveRules", book.id, $0.components(separatedBy: "\n")) }
                 if let first = book.learned.first { LearnedButton(count: book.learned.count, item: first.id) }
             }
-            AmountSection(amount: book.amount) { save(["amount": $0]) }
+            CoverageSection(amount: book.amount) { save(["amount": $0]) }
             if !excluded.isEmpty {
                 Section("Excluded sections") {
                     ForEach(excluded) { c in

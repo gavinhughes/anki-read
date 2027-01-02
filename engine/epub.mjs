@@ -10,6 +10,8 @@ const VOID = /<(meta|link|br|img|hr|input|col|area|base|embed|param|source|track
 const BLOCK = new Set('address article aside blockquote body br caption dd div dl dt figcaption figure footer h1 h2 h3 h4 h5 h6 header hr li main nav ol p pre section table td th tr ul'.split(' '))
 const HIDDEN = new Set(['head', 'script', 'style', 'template'])
 const MINOR = /^(cover|title page|half[- ]?title.*|copyright.*|(table of )?contents|dedication|epigraph|(about|also|other books|books) (the|by).*|acknowledge?ments?|(select(ed)? )?bibliography|(end)?notes?|index|(list of )?(illustrations|maps|figures|tables|colou?r plates)|(illustration|photo(graph)?|picture|image) credits|credits|further reading|glossary|newsletters?.*|praise.*|imprint|colophon)$/i
+// What opens a book and is worth reading. Some tables of contents leave it out, and it would be hidden in what's before it, such as the copyright page.
+const OPENING = /^(preface|foreword|introduction|prologue|author[’']s note|(a )?note (to|from) .{1,40})$/i
 
 // As Readest does it: strictly first, then with unclosed tags closed, and as loose HTML only if that fails.
 function parse(text, type) {
@@ -70,6 +72,11 @@ export class Epub {
       if (map) walk(map, 0)
     }
     if (!list.length) this.sections.forEach((s, n) => list.push({ title: `Section ${n + 1}`, depth: 0, section: n, fragment: '' }))
+    const first = list.findIndex(c => !MINOR.test(c.title))
+    for (let i = first - 1; i >= 0; i--) for (let n = list[i + 1].section - 1; n > list[i].section; n--) {
+      const title = new Words(this, { section: n, fragment: '', end: { section: n + 1, fragment: '' } }).text.split('\n')[0].trim()
+      if (OPENING.test(title)) list.splice(i + 1, 0, { title, depth: list[i].depth, section: n, fragment: '', unlisted: true })
+    }
     let number = 0
     return list.map((c, i) => {
       const minor = MINOR.test(c.title), next = list.slice(i + 1).find(o => o.depth <= c.depth && (o.section !== c.section || o.fragment !== c.fragment))
@@ -87,7 +94,9 @@ export class Epub {
     return c.words ??= new Words(this, c)
   }
   findImprint() {
-    const n = this.sections.findIndex((_, n) => { const t = this.doc(n).body?.textContent || ''; return t.length < 8000 && /©|\bcopyright\b|\ball rights reserved\b|\bfirst published\b/i.test(t) })
+    // A list of contents can have the word in it too.
+    const page = says => this.sections.findIndex((_, n) => { const t = this.doc(n).body?.textContent || ''; return t.length < 8000 && says.test(t) })
+    const sure = page(/©|\ball rights reserved\b|\bfirst published\b/i), n = sure < 0 ? page(/\bcopyright\b/i) : sure
     return n < 0 ? { text: '', find: () => null, at: () => null } : new Words(this, { section: n, fragment: '', end: this.sections[n + 1] ? { section: n + 1, fragment: '' } : null })
   }
 }

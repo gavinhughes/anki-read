@@ -10,9 +10,11 @@ struct AnkiReadApp: App {
         Window("Anki Read", id: "main") { MainView().environment(model).frame(minWidth: 1090, minHeight: 480) }
             .defaultSize(width: 1360, height: 760)
             .commands {
+                CommandGroup(after: .appInfo) { Button("Check for Updates…") { Task { await model.lookForUpdate(asked: true) } } }
                 CommandGroup(replacing: .newItem) {
                     Button("Add Book…") { model.adding = true }.keyboardShortcut("n").disabled(model.state == nil)
                 }
+                CommandGroup(replacing: .textEditing) { Button("Search Notes") { model.finding = true }.keyboardShortcut("f").disabled(model.book?.hasNotes != true) }
                 SidebarCommands()
                 CommandGroup(after: .sidebar) {
                     Button(suggesting ? "Hide Suggestions" : "Show Suggestions") { suggesting.toggle() }.keyboardShortcut("i", modifiers: [.command, .control]).disabled(model.chapter?.about != false)

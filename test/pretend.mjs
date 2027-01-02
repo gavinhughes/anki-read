@@ -8,15 +8,16 @@ import { strToU8, zipSync } from 'fflate'
 export const temp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'anki-read-test-'))
 const page = body => `<?xml version="1.0" encoding="utf-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.1//EN" "http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd"><html xmlns="http://www.w3.org/1999/xhtml"><head><title>x</title><style>p{}</style></head><body>${body}</body></html>`
 
-/** Chapter 1 and 2 share a file. Chapter 3 is in two files and has a section of its own. */
-export const epub = () => Buffer.from(zipSync(Object.fromEntries(Object.entries({
+/** Chapter 1 and 2 share a file. Chapter 3 is in two files and has a section of its own. preface: with one that isn't in the table of contents, and a list of contents. */
+export const epub = preface => Buffer.from(zipSync(Object.fromEntries(Object.entries({
   'META-INF/container.xml': '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/book.opf"/></rootfiles></container>',
   'OEBPS/book.opf': `<package xmlns="http://www.idpf.org/2007/opf"><metadata/><manifest>
     <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
-    ${['c', 'one two', 'three', 'four'].map((n, i) => `<item id="i${i}" href="${encodeURIComponent(n)}.html" media-type="application/xhtml+xml"/>`).join('')}
-    </manifest><spine toc="ncx">${[0, 1, 2, 3].map(i => `<itemref idref="i${i}"/>`).join('')}</spine></package>`,
+    ${['c', 'one two', 'three', 'four'].map((n, i) => `<item id="i${i}" href="${encodeURIComponent(n)}.html" media-type="application/xhtml+xml"/>`).join('')}${preface ? '<item id="p" href="p.html" media-type="application/xhtml+xml"/><item id="l" href="l.html" media-type="application/xhtml+xml"/>' : ''}
+    </manifest><spine toc="ncx">${(preface ? ['l', 'i0', 'p', 'i1', 'i2', 'i3'] : ['i0', 'i1', 'i2', 'i3']).map(i => `<itemref idref="${i}"/>`).join('')}</spine></package>`,
   'OEBPS/toc.ncx': `<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/"><navMap>${[['Copyright', 'c.html'], ['Tides', 'one%20two.html'], ['Harbors', 'one%20two.html#two']].map(([t, h]) => `<navPoint><navLabel><text>${t}</text></navLabel><content src="${h}"/></navPoint>`).join('')}
     <navPoint><navLabel><text>Lights</text></navLabel><content src="three.html"/><navPoint><navLabel><text>Lenses</text></navLabel><content src="four.html"/></navPoint></navPoint></navMap></ncx>`,
+  ...preface && { 'OEBPS/p.html': page('<p><b>Preface</b></p><p>The sea is <i>old</i>.</p>'), 'OEBPS/l.html': page('<p>Copyright Page</p><p>Tides</p>') },
   'OEBPS/c.html': page('<p>All rights reserved.</p>'),
   'OEBPS/one two.html': page('<h1>Tides</h1>\n<p>The moon pulls the sea into <i>two</i> bulges, so most coasts have two high tides a day.</p>\n<p>Fishermen call the slack water “stand”.&nbsp;It lasts minutes.</p><h1 id="two">Harbors</h1><p>A mole is a stone wall that shelters a harbor.</p>'),
   'OEBPS/three.html': page('<h1>Lights</h1><p>Pharos was lit about 280 BCE.<br>It stood near Alexandria.</p>'),
@@ -63,7 +64,11 @@ export async function anki() {
     updateNoteFields: p => { Object.assign(notes.get(p.note.id).fields, p.note.fields); return null },
     multi: p => p.actions.map(a => ({ result: DO[a.action](a.params), error: null })),
   }
+  // Like the real one, it turns away what comes while it's busy.
+  let busy = false
   const server = http.createServer(async (q, r) => {
+    if (busy) return q.socket.destroy()
+    busy = true; r.on('close', () => { busy = false }); await new Promise(done => setTimeout(done, 1))
     let b = ''; for await (const d of q) b += d
     const { action, params } = JSON.parse(b); r.end(JSON.stringify(DO[action] ? { result: DO[action](params), error: null } : { result: null, error: `unsupported action ${action}` }))
   })
